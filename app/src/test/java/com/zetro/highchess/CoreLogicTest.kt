@@ -216,7 +216,8 @@ class CoreLogicTest {
     @Test
     fun materialAndAttackerHelpers() {
         assertEquals(0, ChessUtil.materialScore(start))
-        assertEquals(1, ChessUtil.materialScore("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"))
+        assertEquals(1, ChessUtil.materialScore("rnbqkbnr/ppppppp1/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"))
+        assertEquals(0, ChessUtil.materialScore("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"))
         // В начальной позиции поле e4 атакуется белыми (пешка d? нет) — d2d4? e4 атакуется пешкой d3/f3? Нет.
         assertEquals(0, ChessUtil.minAttackerValue(start, "e4", "white"))
         // Поле d4 в начальной позиции не атаковано; поле e5 атаковано белым конём f3? Нет, коня ещё нет.

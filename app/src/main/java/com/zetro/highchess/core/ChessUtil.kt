@@ -55,10 +55,10 @@ object ChessUtil {
             val b = Board()
             b.loadFromFen(fen)
             val clean = uci.trim().lowercase()
-            val legal = b.legalMoves()
-            val mv = legal.firstOrNull { it.toString().lowercase() == clean }
-                ?: Move(clean, b.sideToMove)
-            return if (b.doMove(mv, true)) b.fen else null
+            // Строгая проверка: ход обязан совпадать с одним из легальных ходов позиции.
+            // (chesslib doMove проверяет только шах королю и очередь хода, но не геометрию хода.)
+            val mv = b.legalMoves().firstOrNull { it.toString().lowercase() == clean } ?: return null
+            return if (b.doMove(mv)) b.fen else null
         } catch (e: Exception) {
             return null
         }
