@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.zetro.highchess.core.Prefs
 import com.zetro.highchess.net.LichessApi
 import kotlinx.coroutines.CoroutineScope
@@ -13,9 +14,13 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import org.luaj.vm2.Globals
+import org.luaj.vm2.LuaError
 import org.luaj.vm2.LuaValue
+import com.zetro.highchess.analysis.CustomClassRule
+import com.zetro.highchess.analysis.MoveClass
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 data class PluginMeta(
     var id: String,
@@ -25,6 +30,9 @@ data class PluginMeta(
     var description: String,
     var enabled: Boolean,
     var order: Int,
+    var permissions: MutableSet<String> = mutableSetOf(),
+    var minApi: Int = 1,
+    var entry: String = "",
 )
 
 data class PluginInfo(
@@ -38,6 +46,8 @@ data class PluginInfo(
     val actions: List<String>,
     val menuItems: List<String>,
     val order: Int,
+    val permissions: List<String> = emptyList(),
+    val minApi: Int = 1,
 )
 
 class PluginRuntime(val meta: PluginMeta, val file: File) {
@@ -48,6 +58,12 @@ class PluginRuntime(val meta: PluginMeta, val file: File) {
     val menuItems = linkedMapOf<String, LuaValue>()
     val logs = ArrayDeque<String>()
     val theme = linkedMapOf<String, String>()
+    val ruleIds = mutableSetOf<String>()
+
+    // Лимиты выполнения: выставляются на время вызова кода плагина.
+    @Volatile var guardStart: Long = 0L
+    @Volatile var guardTimeout: Long = 0L
+    @Volatile var guardChecks: Int = 0
 
     fun reset() {
         globals = null
@@ -56,6 +72,7 @@ class PluginRuntime(val meta: PluginMeta, val file: File) {
         actions.clear()
         menuItems.clear()
         theme.clear()
+        ruleIds.clear()
     }
 }
 
@@ -98,6 +115,16 @@ class PluginManager(
         "boardLight", "boardDark", "highlight",
     )
 
+    companion object {
+        const val API_VERSION = 1
+        /** Разрешения, которые плагин обязан явно запросить в метаданных. */
+        val DANGEROUS_PERMISSIONS = setOf("network", "lichess", "game", "lobby", "theme", "sound")
+        const val TIMEOUT_PREFIX = "HIGHCHESS_TIMEOUT:"
+        const val LOAD_TIMEOUT_MS = 3000L
+        const val CALL_TIMEOUT_MS = 1500L
+        const val MAX_HOOK_CHECKS = 30_000
+    }
+
     init {
         loadIndex()
     }
@@ -127,6 +154,10 @@ class PluginManager(
                     description = o.optString("description", ""),
                     enabled = o.optBoolean("enabled", true),
                     order = o.optInt("order", i),
+                    permissions = (o.optString("permissions", "").split(',', ' ', ';') + o.optJSONArray("permissions")?.let { arr -> (0 until arr.length()).map { arr.optString(it) } } ?: emptyList())
+                        .map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toMutableSet(),
+                    minApi = o.optInt("minApi", 1),
+                    entry = o.optString("entry", ""),
                 )
                 runtimes[id] = PluginRuntime(meta, File(dir, o.optString("file", "$id.lua")))
             }
@@ -150,6 +181,9 @@ class PluginManager(
                 o.put("enabled", rt.meta.enabled)
                 o.put("order", rt.meta.order)
                 o.put("file", rt.file.name)
+                o.put("permissions", rt.meta.permissions.joinToString(","))
+                o.put("minApi", rt.meta.minApi)
+                o.put("entry", rt.meta.entry)
                 arr.put(o)
             }
             indexFile.writeText(arr.toString())
@@ -173,6 +207,8 @@ class PluginManager(
                 actions = rt.actions.keys.toList(),
                 menuItems = rt.menuItems.keys.toList(),
                 order = rt.meta.order,
+                permissions = rt.meta.permissions.toList().sorted(),
+                minApi = rt.meta.minApi,
             )
         }
         val merged = linkedMapOf<String, String>()
@@ -237,14 +273,22 @@ class PluginManager(
             id = "${baseId}_${n++}"
         }
         val display = displayName.replace('_', ' ').replace('-', ' ').trim().ifBlank { id }
+        val requestedPerms = (metaValue(text, "permissions") ?: metaValue(text, "permission") ?: "")
+            .split(',', ' ', ';').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val unknownPerms = requestedPerms.filter { it !in DANGEROUS_PERMISSIONS }
+        val perms = requestedPerms.filter { it in DANGEROUS_PERMISSIONS }.toMutableSet()
+        val minApi = metaValue(text, "minApi")?.let { Regex("\\d+").find(it)?.value?.toIntOrNull() } ?: 1
         val meta = PluginMeta(
             id = id,
             name = metaValue(text, "name") ?: display,
             version = metaValue(text, "version") ?: "1.0",
             author = metaValue(text, "author") ?: "—",
             description = metaValue(text, "description") ?: "Lua-плагин",
-            enabled = true,
+            enabled = minApi <= API_VERSION,
             order = (runtimes.values.maxOfOrNull { it.meta.order } ?: -1) + 1,
+            permissions = perms,
+            minApi = minApi,
+            entry = metaValue(text, "entry") ?: "",
         )
         val file = File(dir, "$id.lua")
         try {
@@ -254,15 +298,22 @@ class PluginManager(
             return
         }
         val rt = PluginRuntime(meta, file)
+        if (minApi > API_VERSION) {
+            rt.error = "Требуется API v$minApi, доступна v$API_VERSION"
+        }
+        if (unknownPerms.isNotEmpty()) {
+            log(rt, "Неизвестные разрешения проигнорированы: ${unknownPerms.joinToString(", ")}")
+        }
         runtimes[id] = rt
         saveIndexLocked()
         publishLocked()
         toast("Плагин добавлен: ${meta.name}")
-        if (prefs.pluginMaster.value) loadRuntime(rt)
+        if (prefs.pluginMaster.value && rt.meta.enabled) loadRuntime(rt)
     }
 
     fun loadRuntime(rt: PluginRuntime) {
         synchronized(this) {
+            removeRulesLocked(rt)
             rt.reset()
             publishLocked()
         }
@@ -270,30 +321,95 @@ class PluginManager(
             synchronized(this) {
                 if (!rt.meta.enabled || !prefs.pluginMaster.value) return@execute
                 if (rt.globals != null) return@execute
+                if (rt.meta.minApi > API_VERSION) {
+                    rt.error = "Требуется API v${rt.meta.minApi}, доступна v$API_VERSION"
+                    publishLocked()
+                    return@execute
+                }
                 val globals = LuaEngine.create(this, rt)
                 rt.globals = globals
                 try {
                     val script = rt.file.readText()
                     val chunk = globals.load(script, rt.meta.id)
-                    chunk.call()
-                    rt.error = null
+                    val completed = guarded(rt, LOAD_TIMEOUT_MS) { chunk.call() }
+                    if (completed) {
+                        rt.error = null
+                    } else if (rt.error == null) {
+                        failLoad(rt, "Ошибка загрузки плагина")
+                    }
                 } catch (t: Throwable) {
-                    rt.error = t.message ?: t.toString()
-                    rt.globals = null
-                    rt.hooks.clear()
-                    rt.actions.clear()
-                    rt.menuItems.clear()
-                    rt.theme.clear()
-                    if (rt.logs.size >= 300) rt.logs.removeFirst()
-                    rt.logs.addLast("Ошибка загрузки: ${rt.error}")
+                    failLoad(rt, t.message ?: t.toString())
                 }
                 publishLocked()
             }
             if (rt.error == null && rt.globals != null) {
-                dispatchTo(rt, "plugin.enabled", emptyMap<String, Any?>())
-                dispatchTo(rt, "app.start", appInfoMap())
+                guarded(rt, CALL_TIMEOUT_MS) { dispatchTo(rt, "plugin.enabled", emptyMap<String, Any?>()) }
+                guarded(rt, CALL_TIMEOUT_MS) { dispatchTo(rt, "app.start", appInfoMap()) }
             }
         }
+    }
+
+    private fun failLoad(rt: PluginRuntime, message: String) {
+        rt.error = message
+        rt.globals = null
+        rt.hooks.clear()
+        rt.actions.clear()
+        rt.menuItems.clear()
+        rt.theme.clear()
+        if (rt.logs.size >= 300) rt.logs.removeFirst()
+        rt.logs.addLast("Ошибка загрузки: $message")
+    }
+
+    /**
+     * Выполняет код плагина с ограничением времени и числа инструкций.
+     * При зависании (бесконечный цикл) плагин безопасно отключается.
+     */
+    private inline fun guarded(rt: PluginRuntime, timeoutMs: Long, block: () -> Unit): Boolean {
+        rt.guardStart = SystemClock.elapsedRealtime()
+        rt.guardChecks = 0
+        rt.guardTimeout = timeoutMs
+        return try {
+            block()
+            true
+        } catch (t: Throwable) {
+            val msg = t.message ?: t.toString()
+            if (t is LuaError && msg.contains(TIMEOUT_PREFIX)) {
+                val text = msg.substringAfter(TIMEOUT_PREFIX)
+                log(rt, "Плагин остановлен: $text")
+                disableHanging(rt)
+            } else {
+                log(rt, "Ошибка выполнения: $msg")
+            }
+            false
+        } finally {
+            rt.guardTimeout = 0
+        }
+    }
+
+    private fun removeRulesLocked(rt: PluginRuntime) {
+        if (rt.ruleIds.isEmpty()) return
+        val ids = rt.ruleIds.toSet()
+        classRules.value = classRules.value.filter { it.id !in ids }
+        rt.ruleIds.clear()
+    }
+
+    private fun disableHanging(rt: PluginRuntime) {
+        synchronized(this) {
+            rt.meta.enabled = false
+            removeRulesLocked(rt)
+            rt.reset()
+            rt.error = "Отключён: превышен лимит выполнения"
+            saveIndexLocked()
+            publishLocked()
+        }
+    }
+
+    fun hasPermission(rt: PluginRuntime, permission: String): Boolean = rt.meta.permissions.contains(permission)
+
+    fun permissionDenied(rt: PluginRuntime, permission: String, api: String): Boolean {
+        if (hasPermission(rt, permission)) return false
+        log(rt, "Нет разрешения '$permission' для $api")
+        return true
     }
 
     private fun appInfoMap(): Map<String, Any?> = mapOf("name" to "HighChess", "version" to "1.0.0")
@@ -309,6 +425,7 @@ class PluginManager(
             if (enabled) {
                 publishLocked()
             } else {
+                removeRulesLocked(rt)
                 rt.reset()
                 publishLocked()
             }
@@ -316,7 +433,11 @@ class PluginManager(
         if (enabled) {
             if (prefs.pluginMaster.value) loadRuntime(rt)
         } else {
-            executor.execute { disabledFns.forEach { runCatching { it.call() } } }
+            executor.execute {
+                for (f in disabledFns) {
+                    guarded(rt, CALL_TIMEOUT_MS) { f.call() }
+                }
+            }
         }
     }
 
@@ -325,7 +446,7 @@ class PluginManager(
         val toLoad: List<PluginRuntime>
         synchronized(this) {
             if (!enabled) {
-                runtimes.values.forEach { it.reset() }
+                runtimes.values.forEach { removeRulesLocked(it); it.reset() }
                 publishLocked()
                 return
             }
@@ -354,6 +475,7 @@ class PluginManager(
     fun delete(id: String) {
         synchronized(this) {
             val rt = runtimes.remove(id) ?: return
+            removeRulesLocked(rt)
             rt.reset()
             runCatching { rt.file.delete() }
             sortedRuntimes().forEachIndexed { i, r -> r.meta.order = i }
@@ -407,27 +529,27 @@ class PluginManager(
         if (fns.isEmpty()) return
         val luaData = LuaEngine.toLua(data)
         for (fn in fns) {
-            try {
-                fn.call(luaData)
-            } catch (t: Throwable) {
-                log(rt, "Ошибка [${event}]: ${t.message ?: t}")
+            val ok = guarded(rt, CALL_TIMEOUT_MS) { fn.call(luaData) }
+            if (!ok) {
+                log(rt, "Сбой обработчика [$event]")
+                return
             }
         }
     }
 
     fun invokeAction(id: String, label: String, menu: Boolean = false) {
-        val fn = synchronized(this) {
-            val rt = runtimes[id] ?: return
-            if (menu) rt.menuItems[label] else rt.actions[label]
-        } ?: return
+        val rt: PluginRuntime
+        val fn: LuaValue
+        synchronized(this) {
+            rt = runtimes[id] ?: return
+            fn = (if (menu) rt.menuItems[label] else rt.actions[label]) ?: return
+        }
         executor.execute {
-            try {
-                fn.call()
-            } catch (t: Throwable) {
+            val ok = guarded(rt, CALL_TIMEOUT_MS) { fn.call() }
+            if (!ok) {
                 synchronized(this) {
-                    val rt = runtimes[id] ?: return@synchronized
                     if (rt.logs.size >= 300) rt.logs.removeFirst()
-                    rt.logs.addLast("Ошибка действия [$label]: ${t.message ?: t}")
+                    rt.logs.addLast("Ошибка действия [$label]")
                 }
             }
         }
@@ -454,6 +576,44 @@ class PluginManager(
     fun activeTheme(key: String): String? = themeOverrides.value[key]
 
     fun apiToken(): String? = prefs.token
+
+    /** Регистрация пользовательской классификации ходов из Lua-плагина. */
+    fun registerClassRule(rt: PluginRuntime, id: String, label: String, baseClass: String, fn: LuaValue) {
+        val base = runCatching { MoveClass.valueOf(baseClass.trim().uppercase()) }.getOrDefault(MoveClass.BEST)
+        val key = "${rt.meta.id}:$id"
+        val rule = CustomClassRule(id = key, label = label, result = base) { uci, san, mover, ply, before, after, cpLoss ->
+            callRule(rt, fn, mapOf(
+                "uci" to uci, "san" to san, "mover" to mover, "ply" to ply,
+                "before" to before, "after" to after, "cpLoss" to cpLoss,
+            ))
+        }
+        synchronized(this) {
+            rt.ruleIds.add(key)
+            classRules.value = classRules.value.filter { it.id != key } + rule
+        }
+    }
+
+    fun unregisterClassRule(rt: PluginRuntime, id: String) {
+        val key = "${rt.meta.id}:$id"
+        synchronized(this) {
+            rt.ruleIds.remove(key)
+            classRules.value = classRules.value.filter { it.id != key }
+        }
+    }
+
+    private fun callRule(rt: PluginRuntime, fn: LuaValue, ctx: Map<String, Any?>): Boolean {
+        if (!rt.meta.enabled || rt.globals == null) return false
+        return try {
+            val fut = executor.submit<Boolean> {
+                var res = false
+                guarded(rt, 400L) { res = fn.call(LuaEngine.toLua(ctx)).toboolean() }
+                res
+            }
+            fut.get(600, TimeUnit.MILLISECONDS)
+        } catch (t: Throwable) {
+            false
+        }
+    }
 
     // Storage helpers for Lua plugins
     private fun sp(rt: PluginRuntime) = context.getSharedPreferences("plugin_${rt.meta.id}", Context.MODE_PRIVATE)

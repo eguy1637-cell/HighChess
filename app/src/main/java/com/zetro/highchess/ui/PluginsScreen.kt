@@ -57,6 +57,8 @@ private const val PLUGIN_HELP = """Заголовки файла (в комме�
 -- version: 1.0
 -- author: Автор
 -- description: Что делает плагин
+-- minApi: 1
+-- permissions: network, lichess, theme, game, lobby, sound
 
 Хуки (plugin.on):
 app.start, app.resume, app.pause, app.stop,
@@ -76,7 +78,15 @@ lichess (token, api, get, post, postForm, account, playMove, resign, abort, offe
 chess (startFen, legalMoves, move, afterMoves, sideToMove, isCheck, isCheckmate, isStalemate),
 game (current, play, resign, offerDraw, abort, isMyTurn),
 puzzle.current, watch.current, lobby (seek, cancelSeek),
-json (encode, decode), print."""
+analysis (registerRule, unregisterRule) — свои правила классификации ходов,
+localgame.current, ui.sound, ui.pieceSet, ui.boardTheme,
+json (encode, decode), print.
+
+Опасные возможности требуют разрешений в заголовке:
+network — http.*, lichess — lichess.*, theme — theme.set,
+game — game.play/resign/offerDraw/abort, lobby — lobby.seek/cancelSeek, sound — ui.sound.
+Плагины работают в песочнице: без файлов и системы, с лимитом времени и памяти;
+зависший плагин автоматически отключается."""
 
 @Composable
 private fun PluginCard(
@@ -118,6 +128,10 @@ private fun PluginCard(
             if (info.description.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(info.description, color = HighChessColors.Muted, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+            if (info.permissions.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text("Разрешения: ${info.permissions.joinToString(", ")}", color = HighChessColors.Primary, fontSize = 12.sp)
             }
             if (info.error != null) {
                 Spacer(Modifier.height(6.dp))

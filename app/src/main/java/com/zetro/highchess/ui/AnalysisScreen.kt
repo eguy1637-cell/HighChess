@@ -93,7 +93,7 @@ fun moveClassColor(cls: MoveClass): Color = when (cls) {
 
 /** Отображает ход в виде бейджа классификации. */
 @Composable
-fun ClassBadge(cls: MoveClass, modifier: Modifier = Modifier) {
+fun ClassBadge(cls: MoveClass, modifier: Modifier = Modifier, label: String? = null) {
     val c = moveClassColor(cls)
     Box(
         modifier = modifier
@@ -101,7 +101,7 @@ fun ClassBadge(cls: MoveClass, modifier: Modifier = Modifier) {
             .border(1.dp, c.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
             .padding(horizontal = 6.dp, vertical = 2.dp),
     ) {
-        Text(cls.label, color = c, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(label ?: cls.label, color = c, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -133,7 +133,6 @@ fun AnalysisScreen(
     val overrides by app.plugins.themeOverrides.collectAsState()
     val showCoords by app.prefs.showCoords.collectAsState()
     val pieceSet by app.prefs.pieceSet.collectAsState()
-    val boardTexture by app.prefs.boardTexture.collectAsState()
     val palette = remember(boardTheme, overrides) { boardPalette(boardTheme, overrides) }
 
     var flipped by remember { mutableStateOf(false) }
@@ -266,6 +265,7 @@ private fun AnalysisContent(app: App, ui: AnalysisUi, flipped: Boolean, onFlip: 
     val overrides by app.plugins.themeOverrides.collectAsState()
     val showCoords by app.prefs.showCoords.collectAsState()
     val pieceSet by app.prefs.pieceSet.collectAsState()
+    val boardTexture by app.prefs.boardTexture.collectAsState()
     val palette = remember(boardTheme, overrides) { boardPalette(boardTheme, overrides) }
     val orientation = if (flipped) "black" else "white"
     val moves = ui.moves
@@ -440,7 +440,7 @@ private fun AnalysisContent(app: App, ui: AnalysisUi, flipped: Boolean, onFlip: 
                                 color = HighChessColors.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                             )
                             Spacer(Modifier.width(8.dp))
-                            ClassBadge(lastItem.cls)
+                            ClassBadge(lastItem.cls, label = lastItem.customLabel)
                             Spacer(Modifier.weight(1f))
                             if (lastItem.cpLoss != null && lastItem.cpLoss > 0) {
                                 Text(

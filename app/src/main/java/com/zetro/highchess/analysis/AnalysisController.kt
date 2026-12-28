@@ -30,6 +30,7 @@ data class MoveAnalysis(
     val bestSan: String?,
     val depth: Int,
     val lines: List<EngineLine>,
+    val customLabel: String? = null,
 )
 
 data class AnalysisUi(
@@ -213,6 +214,7 @@ class AnalysisController(
                     val bestUci = linesP.minByOrNull { it.multipv }?.pv?.firstOrNull()
                     val bestSan = bestUci?.let { u -> runCatching { ChessUtil.sanAt(mv.fenBefore, u) }.getOrNull() }
                     val book = OpeningBook.isBook(base.initialFen, ucis.take(p), mv.uci)
+                    var matchedRule: CustomClassRule? = null
                     val cls = MoveClassifier.classify(
                         ply = p,
                         uci = mv.uci,
@@ -225,6 +227,7 @@ class AnalysisController(
                         thresholds = thresholds,
                         isBook = book,
                         customRules = custom,
+                        onRuleMatch = { matchedRule = it },
                     )
                     val loss = if (evals[p] != null && evals[p + 1] != null) {
                         val sign = if (ChessUtil.sideToMove(mv.fenBefore) == "white") 1 else -1
@@ -236,6 +239,7 @@ class AnalysisController(
                         bestUci = bestUci, bestSan = bestSan,
                         depth = linesP.maxOfOrNull { it.depth } ?: 0,
                         lines = linesP.sortedBy { it.multipv },
+                        customLabel = matchedRule?.label,
                     )
                     items += item
                     val snapshot = items.toList()

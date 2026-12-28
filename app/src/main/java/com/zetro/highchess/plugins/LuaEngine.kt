@@ -1,11 +1,13 @@
 package com.zetro.highchess.plugins
 
+import android.os.SystemClock
 import com.zetro.highchess.core.ChessUtil
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import org.luaj.vm2.Globals
 import org.luaj.vm2.LoadState
+import org.luaj.vm2.LuaError
 import org.luaj.vm2.LuaInteger
 import org.luaj.vm2.LuaTable
 import org.luaj.vm2.LuaValue
@@ -13,6 +15,7 @@ import org.luaj.vm2.Varargs
 import org.luaj.vm2.compiler.LuaC
 import org.luaj.vm2.lib.BaseLib
 import org.luaj.vm2.lib.CoroutineLib
+import org.luaj.vm2.lib.DebugLib
 import org.luaj.vm2.lib.StringLib
 import org.luaj.vm2.lib.TableLib
 import org.luaj.vm2.lib.VarArgFunction
@@ -142,6 +145,19 @@ object LuaEngine {
         g.load(StringLib())
         g.load(CoroutineLib())
         g.load(JseMathLib())
+        // DebugLib нужен только для внутреннего счётчика инструкций (защита от бесконечных циклов).
+        // Сам модуль debug и require скрыты от кода плагинов.
+        g.load(DebugLib())
+        g.set("debug", LuaValue.NIL)
+        runCatching {
+            val loaded = g.get("package").get("loaded")
+            if (loaded.istable()) {
+                loaded.set("debug", LuaValue.NIL)
+                loaded.set("luajava", LuaValue.NIL)
+            }
+        }
+        g.set("require", fn { throw LuaError("require() отключён в песочнице плагинов") })
+        installGuard(rt, g)
         LoadState.install(g)
         LuaC.install(g)
 
@@ -233,6 +249,7 @@ object LuaEngine {
                 LuaValue.TRUE
             },
             "sound" to fn { args ->
+                if (manager.permissionDenied(rt, "sound", "ui.sound")) return@fn LuaValue.FALSE
                 val name = args.optjstring(1, "move").lowercase()
                 val sfx = when (name) {
                     "capture", "взятие" -> com.zetro.highchess.core.Sfx.Capture
@@ -253,6 +270,7 @@ object LuaEngine {
         // theme
         g.set("theme", lua(
             "set" to fn { args ->
+                if (manager.permissionDenied(rt, "theme", "theme.set")) return@fn LuaValue.FALSE
                 val key = args.checkjstring(1)
                 val value = args.optjstring(2, "")
                 if (value.isNotBlank()) manager.setTheme(rt, key, value)
@@ -287,6 +305,7 @@ object LuaEngine {
         // http (без авторизации по умолчанию)
         g.set("http", lua(
             "request" to fn { args ->
+                if (manager.permissionDenied(rt, "network", "http.request")) return@fn lua("ok" to false, "status" to 0, "body" to "", "error" to "permission")
                 val method = args.optjstring(1, "GET").uppercase()
                 val url = args.checkjstring(2)
                 val headers = headersFromLua(args.arg(3))
@@ -297,10 +316,12 @@ object LuaEngine {
                 lua("ok" to res.ok, "status" to res.code, "body" to res.body)
             },
             "get" to fn { args ->
+                if (manager.permissionDenied(rt, "network", "http.get")) return@fn lua("ok" to false, "status" to 0, "body" to "", "error" to "permission")
                 val res = manager.api.pluginRequest("GET", args.checkjstring(1), headersFromLua(args.arg(2)), null, null, false)
                 lua("ok" to res.ok, "status" to res.code, "body" to res.body)
             },
             "post" to fn { args ->
+                if (manager.permissionDenied(rt, "network", "http.post")) return@fn lua("ok" to false, "status" to 0, "body" to "", "error" to "permission")
                 val url = args.checkjstring(1)
                 val body = if (args.isnil(2)) "" else args.optjstring(2, "")
                 val contentType = if (args.isnil(3)) "text/plain" else args.optjstring(3, "text/plain")
@@ -312,8 +333,11 @@ object LuaEngine {
 
         // lichess authenticated API
         g.set("lichess", lua(
-            "token" to fn { LuaValue.valueOf(manager.apiToken() ?: "") },
+            "token" to fn {
+                if (manager.permissionDenied(rt, "lichess", "lichess.token")) return@fn LuaValue.FALSE
+                LuaValue.valueOf(manager.apiToken() ?: "") },
             "api" to fn { args ->
+                if (manager.permissionDenied(rt, "lichess", "lichess.api")) return@fn LuaValue.FALSE
                 val method = args.optjstring(1, "GET").uppercase()
                 val path = args.checkjstring(2)
                 val body = if (args.isnil(3)) null else args.optjstring(3, "")
@@ -322,10 +346,12 @@ object LuaEngine {
                 lua("ok" to res.ok, "status" to res.code, "body" to res.body)
             },
             "get" to fn { args ->
+                if (manager.permissionDenied(rt, "lichess", "lichess.get")) return@fn LuaValue.FALSE
                 val res = manager.api.call("GET", args.checkjstring(1), headers = headersFromLua(args.arg(2)))
                 lua("ok" to res.ok, "status" to res.code, "body" to res.body)
             },
             "post" to fn { args ->
+                if (manager.permissionDenied(rt, "lichess", "lichess.post")) return@fn LuaValue.FALSE
                 val path = args.checkjstring(1)
                 val body = if (args.isnil(2)) "" else args.optjstring(2, "")
                 val contentType = if (args.isnil(3)) "application/x-www-form-urlencoded" else args.optjstring(3, "application/x-www-form-urlencoded")
@@ -333,11 +359,13 @@ object LuaEngine {
                 lua("ok" to res.ok, "status" to res.code, "body" to res.body)
             },
             "postForm" to fn { args ->
+                if (manager.permissionDenied(rt, "lichess", "lichess.postForm")) return@fn LuaValue.FALSE
                 val path = args.checkjstring(1)
                 val res = manager.api.call("POST", path, rawBody = formFromLua(args.arg(2)), contentType = "application/x-www-form-urlencoded")
                 lua("ok" to res.ok, "status" to res.code, "body" to res.body)
             },
             "account" to fn { args ->
+                if (manager.permissionDenied(rt, "lichess", "lichess.account")) return@fn LuaValue.FALSE
                 val res = manager.api.call("GET", "/api/account")
                 if (res.ok) {
                     try {
@@ -348,20 +376,25 @@ object LuaEngine {
                 } else LuaValue.NIL
             },
             "playMove" to fn { args ->
+                if (manager.permissionDenied(rt, "lichess", "lichess.playMove")) return@fn LuaValue.FALSE
                 val gameId = args.checkjstring(1)
                 val uci = args.checkjstring(2)
                 LuaValue.valueOf(manager.api.call("POST", "/api/board/game/$gameId/move/$uci").ok)
             },
             "resign" to fn { args ->
+                if (manager.permissionDenied(rt, "lichess", "lichess.resign")) return@fn LuaValue.FALSE
                 LuaValue.valueOf(manager.api.call("POST", "/api/board/game/${args.checkjstring(1)}/resign").ok)
             },
             "abort" to fn { args ->
+                if (manager.permissionDenied(rt, "lichess", "lichess.abort")) return@fn LuaValue.FALSE
                 LuaValue.valueOf(manager.api.call("POST", "/api/board/game/${args.checkjstring(1)}/abort").ok)
             },
             "offerDraw" to fn { args ->
+                if (manager.permissionDenied(rt, "lichess", "lichess.offerDraw")) return@fn LuaValue.FALSE
                 LuaValue.valueOf(manager.api.call("POST", "/api/board/game/${args.checkjstring(1)}/draw/yes").ok)
             },
             "challenge" to fn { args ->
+                if (manager.permissionDenied(rt, "lichess", "lichess.challenge")) return@fn LuaValue.FALSE
                 val username = args.checkjstring(1)
                 val time = args.optint(2, 300)
                 val inc = args.optint(3, 0)
@@ -372,9 +405,11 @@ object LuaEngine {
                 lua("ok" to res.ok, "status" to res.code, "body" to res.body)
             },
             "acceptChallenge" to fn { args ->
+                if (manager.permissionDenied(rt, "lichess", "lichess.acceptChallenge")) return@fn LuaValue.FALSE
                 LuaValue.valueOf(manager.api.call("POST", "/api/challenge/${args.checkjstring(1)}/accept").ok)
             },
             "declineChallenge" to fn { args ->
+                if (manager.permissionDenied(rt, "lichess", "lichess.declineChallenge")) return@fn LuaValue.FALSE
                 LuaValue.valueOf(manager.api.call("POST", "/api/challenge/${args.checkjstring(1)}/decline").ok)
             },
         ))
@@ -403,10 +438,22 @@ object LuaEngine {
         fun currentGameSnapshot(): Map<String, Any?>? = manager.gameSnapshot() ?: manager.localGameSnapshot()
         g.set("game", lua(
             "current" to fn { currentGameSnapshot()?.let { toLua(it) } ?: LuaValue.NIL },
-            "play" to fn { args -> manager.gamePlay(args.checkjstring(1)); LuaValue.TRUE },
-            "resign" to fn { manager.gameResign(); LuaValue.TRUE },
-            "offerDraw" to fn { manager.gameOfferDraw(); LuaValue.TRUE },
-            "abort" to fn { manager.gameAbort(); LuaValue.TRUE },
+            "play" to fn { args ->
+                if (manager.permissionDenied(rt, "game", "game.play")) return@fn LuaValue.FALSE
+                manager.gamePlay(args.checkjstring(1)); LuaValue.TRUE
+            },
+            "resign" to fn {
+                if (manager.permissionDenied(rt, "game", "game.resign")) return@fn LuaValue.FALSE
+                manager.gameResign(); LuaValue.TRUE
+            },
+            "offerDraw" to fn {
+                if (manager.permissionDenied(rt, "game", "game.offerDraw")) return@fn LuaValue.FALSE
+                manager.gameOfferDraw(); LuaValue.TRUE
+            },
+            "abort" to fn {
+                if (manager.permissionDenied(rt, "game", "game.abort")) return@fn LuaValue.FALSE
+                manager.gameAbort(); LuaValue.TRUE
+            },
             "isMyTurn" to fn { LuaValue.valueOf((currentGameSnapshot()?.get("myTurn") as? Boolean) == true) },
         ))
         g.set("localgame", lua(
@@ -423,15 +470,57 @@ object LuaEngine {
 
         g.set("lobby", lua(
             "seek" to fn { args ->
+                if (manager.permissionDenied(rt, "lobby", "lobby.seek")) return@fn LuaValue.FALSE
                 val time = args.optint(1, 5)
                 val inc = args.optint(2, 0)
                 val rated = args.arg(3).optboolean(true)
                 manager.seekAction(time, inc, rated)
                 LuaValue.TRUE
             },
-            "cancelSeek" to fn { manager.cancelSeekAction(); LuaValue.TRUE },
+            "cancelSeek" to fn {
+                if (manager.permissionDenied(rt, "lobby", "lobby.cancelSeek")) return@fn LuaValue.FALSE
+                manager.cancelSeekAction(); LuaValue.TRUE
+            },
+        ))
+
+        // пользовательская классификация ходов
+        g.set("analysis", lua(
+            "registerRule" to fn { args ->
+                val id = args.checkjstring(1)
+                val label = args.optjstring(2, id)
+                val base = args.optjstring(3, "best")
+                val f = args.arg(4)
+                if (f.isfunction()) manager.registerClassRule(rt, id, label, base, f)
+                LuaValue.TRUE
+            },
+            "unregisterRule" to fn { args ->
+                manager.unregisterClassRule(rt, args.checkjstring(1))
+                LuaValue.NIL
+            },
         ))
 
         return g
+    }
+
+    /** Устанавливает хук-счётчик инструкций для защиты от бесконечных циклов. */
+    private fun installGuard(rt: PluginRuntime, g: Globals) {
+        try {
+            val state = g.running.state
+            state.hookfunc = fn {
+                val timeout = rt.guardTimeout
+                if (timeout > 0L) {
+                    rt.guardChecks += 1
+                    if (rt.guardChecks > PluginManager.MAX_HOOK_CHECKS ||
+                        SystemClock.elapsedRealtime() - rt.guardStart > timeout
+                    ) {
+                        throw LuaError(PluginManager.TIMEOUT_PREFIX + "превышен лимит времени выполнения")
+                    }
+                }
+                LuaValue.NIL
+            }
+            state.hookcount = 500
+        } catch (t: Throwable) {
+            // без хука плагин всё равно изолирован от приложения
+        }
     }
 }

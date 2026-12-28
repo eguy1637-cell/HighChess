@@ -79,6 +79,7 @@ object MoveClassifier {
         thresholds: ClassifyThresholds = ClassifyThresholds(),
         isBook: Boolean = false,
         customRules: List<CustomClassRule> = emptyList(),
+        onRuleMatch: ((CustomClassRule) -> Unit)? = null,
     ): MoveClass {
         val legalCount = ChessUtil.legalMoves(fenBefore).size
         val mover = ChessUtil.sideToMove(fenBefore)
@@ -99,7 +100,10 @@ object MoveClassifier {
             val matched = runCatching {
                 rule.test(uci, san, mover, ply, before ?: 0, after ?: 0, cpLoss)
             }.getOrDefault(false)
-            if (matched) return rule.result
+            if (matched) {
+                onRuleMatch?.invoke(rule)
+                return rule.result
+            }
         }
 
         if (isBook) return MoveClass.BOOK
