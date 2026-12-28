@@ -2,11 +2,14 @@ package com.zetro.highchess.game
 
 import android.os.SystemClock
 import com.zetro.highchess.core.ChessUtil
+import com.zetro.highchess.core.Prefs
 import com.zetro.highchess.net.AuthStore
 import com.zetro.highchess.net.LichessApi
 import com.zetro.highchess.plugins.PluginManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -45,17 +48,25 @@ data class GameUi(
     val clockInc: Long = 0,
     val drawOfferBy: String? = null,
     val connected: Boolean = true,
+    val reconnecting: Boolean = false,
+    val movePending: Boolean = false,
     val isMinimized: Boolean = false,
 ) {
     val finished: Boolean get() = status !in listOf("created", "started")
     val turn: String get() = ChessUtil.sideToMove(fen)
     val myTurn: Boolean get() = myColor != null && turn == myColor && status == "started"
     val lastMove: String? get() = moves.lastOrNull()
+    val drawOfferedByOpponent: Boolean get() = drawOfferBy != null && myColor != null && drawOfferBy != myColor
+    val drawOfferedByMe: Boolean get() = drawOfferBy != null && myColor != null && drawOfferBy == myColor
+    val canAbort: Boolean get() = status == "created" || (moves.size < 2 && !finished)
+    val canClaimVictory: Boolean get() = !finished && myColor != null &&
+        ((myColor == "white" && black.name.isBlank()) || (myColor == "black" && white.name.isBlank()))
 }
 
 class GameController(
     private val api: LichessApi,
     private val auth: AuthStore,
+    private val prefs: Prefs,
     private val plugins: PluginManager,
     private val scope: CoroutineScope,
 ) {
@@ -63,35 +74,78 @@ class GameController(
     val notice = MutableStateFlow<String?>(null)
     private var streamCall: Call? = null
     private var currentId: String? = null
+    private var streamGen = 0
+    private var reconnectJob: Job? = null
+    private var pendingClearJob: Job? = null
+
+    fun restoreActive() {
+        val id = prefs.activeGameId ?: return
+        if (currentId == null && game.value == null) startGame(id)
+    }
 
     fun startGame(id: String) {
-        if (currentId == id && game.value?.loading == false && game.value?.finished == false) {
+        val cur = game.value
+        if (currentId == id && cur != null && !cur.loading && !cur.finished) {
             game.update { it?.copy(isMinimized = false) }
             return
         }
+        reconnectJob?.cancel()
+        pendingClearJob?.cancel()
+        streamGen++
         streamCall?.cancel()
+        streamCall = null
         currentId = id
+        prefs.activeGameId = id
         game.value = GameUi(gameId = id, isMinimized = false)
-        openStream(id)
+        openStream(id, 0)
     }
 
-    private fun openStream(id: String) {
+    private fun openStream(id: String, attempt: Int) {
+        if (currentId != id) return
+        val myGen = streamGen
         streamCall?.cancel()
         streamCall = api.stream(
             "GET",
             "/api/board/game/stream/$id",
-            onLine = { line -> handleLine(id, line) },
-            onClosed = { err -> handleClosed(id, err) },
+            onLine = { line -> if (myGen == streamGen) handleLine(id, line) },
+            onClosed = { err -> if (myGen == streamGen) handleClosed(id, err, attempt) },
         )
     }
 
-    private fun handleClosed(id: String, err: String?) {
+    private fun closeGame() {
+        reconnectJob?.cancel()
+        pendingClearJob?.cancel()
+        streamCall?.cancel()
+        streamCall = null
+        currentId = null
+        prefs.activeGameId = null
+        game.value = null
+    }
+
+    private fun handleClosed(id: String, err: String?, attempt: Int) {
         if (currentId != id) return
         if (err == null || err == "cancelled") return
         val g = game.value ?: return
-        if (!g.finished) {
-            game.value = g.copy(connected = false)
-            notice.value = "Связь с партией потеряна: $err"
+        if (g.finished) return
+        when {
+            err.startsWith("HTTP 404") || err.startsWith("HTTP 403") -> {
+                notice.value = "Партия недоступна на сервере"
+                closeGame()
+            }
+            err.startsWith("HTTP 401") -> {
+                game.value = g.copy(connected = false, reconnecting = false, loading = false)
+                notice.value = "Токен Lichess недействителен — войдите заново"
+            }
+            else -> {
+                game.value = g.copy(connected = false, reconnecting = true, loading = false)
+                if (attempt == 0) notice.value = "Связь с партией потеряна, переподключение…"
+                val delayMs = minOf(1000L shl minOf(attempt, 3), 8000L)
+                reconnectJob?.cancel()
+                reconnectJob = scope.launch {
+                    delay(delayMs)
+                    if (currentId == id && game.value?.finished == false) openStream(id, attempt + 1)
+                }
+            }
         }
     }
 
@@ -105,40 +159,64 @@ class GameController(
         )
     }
 
+    private fun detectMyColor(white: PlayerInfo, black: PlayerInfo): String? {
+        val acc = auth.account.value
+        val myId = acc?.id ?: ""
+        val myName = acc?.username ?: ""
+        return when {
+            myId.isNotBlank() && white.id == myId -> "white"
+            myId.isNotBlank() && black.id == myId -> "black"
+            myName.isNotBlank() && white.name.equals(myName, ignoreCase = true) -> "white"
+            myName.isNotBlank() && black.name.equals(myName, ignoreCase = true) -> "black"
+            else -> null
+        }
+    }
+
     private fun handleLine(id: String, line: String) {
         if (currentId != id) return
         try {
             val root = JSONObject(line)
             when (root.optString("type")) {
                 "gameFull" -> {
+                    val prev = game.value?.takeIf { it.gameId == id && !it.loading }
                     val initialRaw = root.optString("initialFen")
                     val initialFen = if (initialRaw.isBlank() || initialRaw == "startpos") ChessUtil.START_FEN else initialRaw
                     val clock = root.optJSONObject("clock")
                     val players = root.optJSONObject("players")
                     val white = player(players?.optJSONObject("white") ?: root.optJSONObject("white"))
                     val black = player(players?.optJSONObject("black") ?: root.optJSONObject("black"))
-                    val myId = auth.account.value?.id ?: ""
-                    val myColor = when {
-                        myId.isNotBlank() && white.id == myId -> "white"
-                        myId.isNotBlank() && black.id == myId -> "black"
-                        else -> null
+                    val myColor = prev?.myColor ?: detectMyColor(white, black)
+                    val base = if (prev != null) {
+                        prev.copy(
+                            loading = false,
+                            initialFen = if (prev.initialFen.isBlank()) initialFen else prev.initialFen,
+                            white = if (white.name.isNotBlank()) white else prev.white,
+                            black = if (black.name.isNotBlank()) black else prev.black,
+                            myColor = myColor,
+                            rated = root.optBoolean("rated", prev.rated),
+                            speed = root.optString("speed").ifBlank { prev.speed },
+                            connected = true,
+                            reconnecting = false,
+                        )
+                    } else {
+                        GameUi(
+                            gameId = id,
+                            loading = false,
+                            initialFen = initialFen,
+                            fen = initialFen,
+                            white = white,
+                            black = black,
+                            myColor = myColor,
+                            rated = root.optBoolean("rated", false),
+                            speed = root.optString("speed"),
+                            clockInitial = clock?.optLong("initial", 0) ?: 0,
+                            clockInc = clock?.optLong("increment", 0) ?: 0,
+                            connected = true,
+                        )
                     }
-                    val base = GameUi(
-                        gameId = id,
-                        loading = false,
-                        initialFen = initialFen,
-                        white = white,
-                        black = black,
-                        myColor = myColor,
-                        rated = root.optBoolean("rated", false),
-                        speed = root.optString("speed"),
-                        clockInitial = clock?.optLong("initial", 0) ?: 0,
-                        clockInc = clock?.optLong("increment", 0) ?: 0,
-                        connected = true,
-                    )
                     game.value = base
-                    plugins.dispatch("game.start", snapshot(base))
-                    root.optJSONObject("state")?.let { applyState(id, base, it, announceMoves = false) }
+                    if (prev == null) plugins.dispatch("game.start", snapshot(base))
+                    root.optJSONObject("state")?.let { applyState(id, base, it, announceMoves = prev != null) }
                 }
                 "gameState" -> {
                     val base = game.value ?: return
@@ -175,19 +253,22 @@ class GameController(
             winner = winner,
             drawOfferBy = drawOffer,
             connected = true,
+            reconnecting = false,
+            movePending = false,
         )
         game.value = next
+        if (moves.size != base.moves.size) {
+            pendingClearJob?.cancel()
+        }
         if (announceMoves && moves.size > base.moves.size) {
-            val lastIndex = moves.size - 1
             val newMoves = moves.subList(base.moves.size, moves.size)
+            var runningFen = base.fen
             for (i in newMoves.indices) {
                 val moveIndex = base.moves.size + i
                 val color = if (moveIndex % 2 == 0) "white" else "black"
                 val uci = newMoves[i]
-                var fenAfter = base.fen
-                for (j in 0..moveIndex) {
-                    fenAfter = ChessUtil.applyMove(fenAfter, moves[j]) ?: fenAfter
-                }
+                val fenAfter = ChessUtil.applyMove(runningFen, uci) ?: runningFen
+                runningFen = fenAfter
                 plugins.dispatch(
                     "game.move",
                     mapOf(
@@ -195,7 +276,7 @@ class GameController(
                         "uci" to uci,
                         "color" to color,
                         "byMe" to (color == next.myColor),
-                        "moveNumber" to (lastIndex + 1),
+                        "moveNumber" to (moveIndex + 1),
                         "fen" to fenAfter,
                         "moves" to moves.take(moveIndex + 1),
                     ),
@@ -212,6 +293,10 @@ class GameController(
                     "result" to resultText(next),
                     "resultForMe" to resultForMe(next),
                     "fen" to next.fen,
+                    "moves" to next.moves,
+                    "initialFen" to next.initialFen,
+                    "white" to next.white.name,
+                    "black" to next.black.name,
                 ),
             )
         }
@@ -220,7 +305,7 @@ class GameController(
         }
     }
 
-    private fun resultForMe(g: GameUi): String {
+    fun resultForMe(g: GameUi): String {
         return when {
             g.winner == null -> "draw"
             g.myColor == null -> "unknown"
@@ -265,20 +350,37 @@ class GameController(
         "winc" to g.winc,
         "binc" to g.binc,
         "finished" to g.finished,
+        "connected" to g.connected,
     )
 
     fun currentSnapshot(): Map<String, Any?>? = game.value?.let { snapshot(it) }
 
     fun playUci(uci: String) {
         val g = game.value ?: return
-        if (g.finished) return
+        if (g.finished || g.loading) return
         if (!g.myTurn) {
             notice.value = "Сейчас не ваш ход"
             return
         }
+        if (g.movePending) return
+        val before = g.moves.size
+        game.value = g.copy(movePending = true)
+        pendingClearJob?.cancel()
+        pendingClearJob = scope.launch {
+            delay(6000)
+            val cur = game.value
+            if (cur != null && cur.gameId == g.gameId && cur.moves.size == before) {
+                game.value = cur.copy(movePending = false)
+            }
+        }
         scope.launch {
-            val res = withContext(Dispatchers.IO) { api.call("POST", "/api/board/game/${g.gameId}/move/$uci") }
-            if (!res.ok) notice.value = "Не удалось сделать ход: ${res.message}"
+            val res = withContext(Dispatchers.IO) {
+                api.call("POST", "/api/board/game/${g.gameId}/move/$uci")
+            }
+            if (!res.ok) {
+                game.update { if (it != null && it.gameId == g.gameId) it.copy(movePending = false) else it }
+                notice.value = "Не удалось сделать ход: ${res.message}"
+            }
         }
     }
 
@@ -313,9 +415,8 @@ class GameController(
     fun closeFinished() {
         val g = game.value ?: return
         if (g.finished) {
-            streamCall?.cancel()
-            currentId = null
-            game.value = null
+            streamGen++
+            closeGame()
         }
     }
 

@@ -14,8 +14,29 @@ import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+/** Параметры OAuth-приложения HighChess (публичный клиент с PKCE). */
+object OAuthConfig {
+    const val CLIENT_ID = "com.zetro.highchess"
+
+    // Lichess принимает только redirect_uri со схемой http/https, ionic/capacitor
+    // либо со схемой, содержащей точку (как org.lichess.mobile:// у официального клиента).
+    const val REDIRECT_URI = "com.zetro.highchess://oauth-callback"
+    const val SCOPE = "board:play challenge:read challenge:write"
+    val REQUIRED_SCOPES = listOf("board:play")
+}
+
 class LichessApi(private val prefs: Prefs) {
+    // Обычные запросы: конечный read-timeout, чтобы UI никогда не зависал.
     private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(45, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    // Потоковые запросы (event stream, game stream, TV): соединение живёт долго.
+    private val streamClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
@@ -28,20 +49,31 @@ class LichessApi(private val prefs: Prefs) {
         OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
             .build()
     }
 
     data class ApiResponse(val code: Int, val body: String) {
         val ok: Boolean get() = code in 200..299
+        val unauthorized: Boolean get() = code == 401
+        val rateLimited: Boolean get() = code == 429
+        val networkError: Boolean get() = code == 0
+
         val message: String
-            get() = try {
-                JSONObject(body).optString("error").takeIf { it.isNotBlank() } ?: body.take(200)
-            } catch (e: Exception) {
-                body.take(200)
+            get() = when (code) {
+                0 -> "нет соединения с Lichess"
+                401 -> "токен недействителен или отозван"
+                429 -> "слишком много запросов, попробуйте позже"
+                500, 502, 503, 504 -> "сервер Lichess временно недоступен (HTTP $code)"
+                else -> try {
+                    JSONObject(body).optString("error").takeIf { it.isNotBlank() } ?: body.take(200)
+                } catch (e: Exception) {
+                    body.take(200).ifBlank { "HTTP $code" }
+                }
             }
     }
 
-    private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+    private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
     private fun formBody(form: Map<String, String>): RequestBody =
         form.entries.joinToString("&") { enc(it.key) + "=" + enc(it.value) }
@@ -102,7 +134,7 @@ class LichessApi(private val prefs: Prefs) {
         } else {
             rb.method(m, ByteArray(0).toRequestBody(null))
         }
-        val call = client.newCall(rb.build())
+        val call = streamClient.newCall(rb.build())
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 onClosed(if (call.isCanceled()) "cancelled" else (e.message ?: "network error"))
@@ -137,29 +169,56 @@ class LichessApi(private val prefs: Prefs) {
         return call
     }
 
-    fun oauthAuthorizeUrl(verifier: String, state: String, challenge: String): String {
-        val redirect = enc("highchess://login-callback")
-        val scope = enc("board:play challenge:read challenge:write puzzle:read")
-        return "$base/oauth?response_type=code&client_id=highchess&redirect_uri=$redirect" +
-            "&code_challenge=$challenge&code_challenge_method=S256&scope=$scope&state=$state"
-    }
+    fun oauthAuthorizeUrl(state: String, challenge: String): String =
+        "$base/oauth?response_type=code" +
+            "&client_id=${enc(OAuthConfig.CLIENT_ID)}" +
+            "&redirect_uri=${enc(OAuthConfig.REDIRECT_URI)}" +
+            "&code_challenge=${enc(challenge)}" +
+            "&code_challenge_method=S256" +
+            "&scope=${enc(OAuthConfig.SCOPE)}" +
+            "&state=${enc(state)}"
 
-    fun oauthToken(code: String, verifier: String): String? {
+    fun oauthToken(code: String, verifier: String): ApiResponse = call(
+        "POST", "/api/token", auth = false,
+        form = mapOf(
+            "grant_type" to "authorization_code",
+            "code" to code,
+            "code_verifier" to verifier,
+            "redirect_uri" to OAuthConfig.REDIRECT_URI,
+            "client_id" to OAuthConfig.CLIENT_ID,
+        ),
+    )
+
+    /** Проверка токена и его разрешений через POST /api/token/test. */
+    fun tokenScopes(token: String): String? {
         val res = call(
-            "POST", "/api/token", auth = false,
-            form = mapOf(
-                "grant_type" to "authorization_code",
-                "code" to code,
-                "code_verifier" to verifier,
-                "redirect_uri" to "highchess://login-callback",
-                "client_id" to "highchess",
-            ),
+            "POST", "/api/token/test", auth = false, rawBody = token,
+            contentType = "text/plain", headers = mapOf("Accept" to "application/json"),
         )
         if (!res.ok) return null
         return try {
-            JSONObject(res.body).optString("access_token").takeIf { it.isNotBlank() }
+            val root = JSONObject(res.body)
+            val info = root.optJSONObject(token) ?: return null
+            info.optString("scopes", "")
         } catch (e: Exception) {
             null
+        }
+    }
+
+    fun revokeToken() {
+        call("DELETE", "/api/token")
+    }
+
+    fun revokeTokenWith(token: String) {
+        try {
+            val req = Request.Builder()
+                .url("$base/api/token")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            client.newCall(req).execute().close()
+        } catch (e: Exception) {
+            // отзыв токена не критичен для выхода из аккаунта
         }
     }
 

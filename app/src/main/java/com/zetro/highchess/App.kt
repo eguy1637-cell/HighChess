@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 class App : Application() {
     lateinit var prefs: Prefs
@@ -40,10 +41,16 @@ class App : Application() {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         plugins = PluginManager(this, prefs, api, scope)
         auth = AuthStore(prefs, api, scope, plugins)
-        game = GameController(api, auth, plugins, scope)
+        game = GameController(api, auth, prefs, plugins, scope)
         lobby = LobbyController(api, auth, plugins, scope) { id -> game.onServerGameStart(id, true) }
         puzzle = PuzzleController(api, prefs, plugins, scope)
         watch = WatchController(api, plugins, scope)
+        scope.launch {
+            auth.sessionExpired.collect { expired ->
+                if (expired) lobby.disconnectEvents()
+            }
+        }
+        game.restoreActive()
 
         plugins.gameSnapshot = { game.currentSnapshot() }
         plugins.puzzleSnapshot = { puzzle.currentSnapshot() }

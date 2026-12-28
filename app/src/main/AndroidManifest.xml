@@ -28,7 +28,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="highchess" android:host="login-callback" />
+                <data android:scheme="com.zetro.highchess" android:host="oauth-callback" />
             </intent-filter>
         </activity>
     </application>

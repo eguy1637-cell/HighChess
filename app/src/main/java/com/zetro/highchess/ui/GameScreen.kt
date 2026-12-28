@@ -248,7 +248,9 @@ fun GameScreen(
                     if (g.rated) "рейтинговая" else "без рейтинга",
                 ).joinToString(" · ")
                 if (g.loading) {
-                    Text("Подключение…", color = HighChessColors.Muted, fontSize = 12.sp)
+                    Text("Подключение…", color=HighChessColors.Muted, fontSize = 12.sp)
+                } else if (g.reconnecting) {
+                    Text("Связь потеряна · переподключение…", color = HighChessColors.Error, fontSize = 12.sp)
                 } else if (sub.isNotBlank()) {
                     Text(sub, color = HighChessColors.Muted, fontSize = 12.sp)
                 }
@@ -291,7 +293,7 @@ fun GameScreen(
                     legalTargets = legal,
                     checkSquare = remember(g.fen) { ChessUtil.checkSquare(g.fen) },
                     showCoords = showCoords,
-                    interactive = !g.finished && g.myTurn,
+                    interactive = !g.finished && g.myTurn && !g.movePending && g.connected,
                     palette = palette,
                     onSquareTap = { onSquareTap(it) },
                 )
@@ -343,8 +345,10 @@ fun GameScreen(
                     }
                 } else {
                     val statusText = when {
-                        !g.connected -> "Связь с партией потеряна…"
+                        g.reconnecting -> "Переподключение к партии…"
+                        !g.connected -> "Связь с партией потеряна"
                         g.myColor == null -> "Наблюдение за партией"
+                        g.movePending -> "Ход отправлен…"
                         g.myTurn -> if (ChessUtil.checkSquare(g.fen) != null) "Ваш ход · шах!" else "Ваш ход"
                         else -> if (ChessUtil.checkSquare(g.fen) != null) "Ход соперника · шах!" else "Ход соперника"
                     }

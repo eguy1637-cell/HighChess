@@ -33,9 +33,11 @@ class LobbyController(
     private var currentSri: String? = null
     private var eventWanted = false
     private var eventGen = 0
+    private var eventAttempt = 0
+    val connected = MutableStateFlow(false)
 
     fun onAuthChanged() {
-        if (auth.isLoggedIn) {
+        if (auth.isLoggedIn && !auth.sessionExpired.value) {
             connectEvents()
         } else {
             disconnectEvents()
@@ -48,22 +50,37 @@ class LobbyController(
         if (!auth.isLoggedIn) return
         eventWanted = true
         eventGen++
+        eventAttempt = 0
         eventCall?.cancel()
-        openEventStream(eventGen)
+        openEventStream(eventGen, 0)
     }
 
-    private fun openEventStream(gen: Int) {
+    private fun openEventStream(gen: Int, attempt: Int) {
         if (!eventWanted || gen != eventGen || !auth.isLoggedIn) return
         eventCall = api.stream(
             "GET",
             "/api/stream/event",
-            onLine = { line -> handleEvent(line) },
-            onClosed = { _ ->
-                if (gen == eventGen && eventWanted) {
-                    scope.launch {
-                        delay(3000)
-                        if (gen == eventGen && eventWanted) openEventStream(gen)
-                    }
+            onLine = { line ->
+                if (gen == eventGen) {
+                    connected.value = true
+                    handleEvent(line)
+                }
+            },
+            onClosed = { err ->
+                if (gen != eventGen) return@stream
+                connected.value = false
+                if (err != null && err.startsWith("HTTP 401")) {
+                    // Токен отозван или истёк — не зацикливаем переподключение.
+                    auth.sessionExpired.value = true
+                    return@stream
+                }
+                val delayMs = when {
+                    err == null -> 2000L
+                    else -> minOf(2000L shl minOf(attempt, 4), 30000L)
+                }
+                scope.launch {
+                    delay(delayMs)
+                    if (gen == eventGen && eventWanted) openEventStream(gen, attempt + 1)
                 }
             },
         )
@@ -72,6 +89,7 @@ class LobbyController(
     fun disconnectEvents() {
         eventWanted = false
         eventGen++
+        connected.value = false
         eventCall?.cancel()
         eventCall = null
     }

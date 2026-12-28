@@ -8,8 +8,15 @@ data class Account(
     val title: String?,
     val ratings: Map<String, Int>,
     val patron: Boolean,
+    val createdAt: Long = 0L,
+    val seenAt: Long = 0L,
+    val playTimeMinutes: Long = 0L,
+    val gamesCount: Int = 0,
+    val online: Boolean = false,
 ) {
     val displayName: String get() = if (title.isNullOrBlank()) username else "$title $username"
+
+    fun ratingOf(key: String): Int? = ratings[key]
 }
 
 fun parseAccount(json: JSONObject): Account {
@@ -22,12 +29,19 @@ fun parseAccount(json: JSONObject): Account {
             if (obj.has("rating")) ratings[key] = obj.optInt("rating", 1500)
         }
     }
+    val count = json.optJSONObject("count")
+    val games = count?.optInt("game", 0) ?: 0
     return Account(
         id = json.optString("id"),
         username = json.optString("username"),
         title = json.optString("title").takeIf { it.isNotBlank() && it != "null" },
         ratings = ratings,
         patron = json.optBoolean("patron", false),
+        createdAt = json.optLong("createdAt", 0L),
+        seenAt = json.optLong("seenAt", 0L),
+        playTimeMinutes = json.optLong("playTime", 0L).let { if (it > 0) it / 60 else 0L },
+        gamesCount = games,
+        online = json.optBoolean("online", false),
     )
 }
 
@@ -84,43 +98,43 @@ data class PuzzleData(
 ) {
     companion object {
         fun parse(json: JSONObject): PuzzleData {
-        val p = json.getJSONObject("puzzle")
-        val g = json.optJSONObject("game") ?: JSONObject()
-        val solArr = p.getJSONArray("solution")
-        val solution = (0 until solArr.length()).map { solArr.getString(it) }
-        val themesArr = p.optJSONArray("themes")
-        val themes = if (themesArr != null) (0 until themesArr.length()).map { themesArr.getString(it) } else emptyList()
-        var whiteName = "?"
-        var whiteRating = 0
-        var blackName = "?"
-        var blackRating = 0
-        g.optJSONArray("players")?.let { players ->
-            for (i in 0 until players.length()) {
-                val pl = players.optJSONObject(i) ?: continue
-                if (pl.optString("color") == "white") {
-                    whiteName = pl.optString("name", "?")
-                    whiteRating = pl.optInt("rating")
-                } else {
-                    blackName = pl.optString("name", "?")
-                    blackRating = pl.optInt("rating")
+            val p = json.getJSONObject("puzzle")
+            val g = json.optJSONObject("game") ?: JSONObject()
+            val solArr = p.getJSONArray("solution")
+            val solution = (0 until solArr.length()).map { solArr.getString(it) }
+            val themesArr = p.optJSONArray("themes")
+            val themes = if (themesArr != null) (0 until themesArr.length()).map { themesArr.getString(it) } else emptyList()
+            var whiteName = "?"
+            var whiteRating = 0
+            var blackName = "?"
+            var blackRating = 0
+            g.optJSONArray("players")?.let { players ->
+                for (i in 0 until players.length()) {
+                    val pl = players.optJSONObject(i) ?: continue
+                    if (pl.optString("color") == "white") {
+                        whiteName = pl.optString("name", "?")
+                        whiteRating = pl.optInt("rating")
+                    } else {
+                        blackName = pl.optString("name", "?")
+                        blackRating = pl.optInt("rating")
+                    }
                 }
             }
+            return PuzzleData(
+                id = p.optString("id"),
+                fen = p.optString("fen"),
+                lastMove = p.optString("lastMove"),
+                solution = solution,
+                rating = p.optInt("rating"),
+                plays = p.optInt("plays"),
+                themes = themes,
+                gameId = g.optString("id"),
+                whiteName = whiteName,
+                whiteRating = whiteRating,
+                blackName = blackName,
+                blackRating = blackRating,
+                clock = g.optString("clock"),
+            )
         }
-        return PuzzleData(
-            id = p.optString("id"),
-            fen = p.optString("fen"),
-            lastMove = p.optString("lastMove"),
-            solution = solution,
-            rating = p.optInt("rating"),
-            plays = p.optInt("plays"),
-            themes = themes,
-            gameId = g.optString("id"),
-            whiteName = whiteName,
-            whiteRating = whiteRating,
-            blackName = blackName,
-            blackRating = blackRating,
-            clock = g.optString("clock"),
-        )
-    }
     }
 }

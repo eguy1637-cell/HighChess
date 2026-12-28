@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         val data = intent?.data ?: return
-        if (data.scheme == "highchess" && data.host == "login-callback") {
+        if (data.scheme.equals("com.zetro.highchess", ignoreCase = true) && data.host.equals("oauth-callback", ignoreCase = true)) {
             app.auth.handleCallback(data)
         }
     }
