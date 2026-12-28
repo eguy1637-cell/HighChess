@@ -96,7 +96,10 @@ object MoveClassifier {
 
         // Пользовательские правила из плагинов (высший приоритет).
         for (rule in customRules) {
-            if (rule.matches(uci, san, mover, ply, before ?: 0, after ?: 0, cpLoss)) return rule.result
+            val matched = runCatching {
+                rule.test(uci, san, mover, ply, before ?: 0, after ?: 0, cpLoss)
+            }.getOrDefault(false)
+            if (matched) return rule.result
         }
 
         if (isBook) return MoveClass.BOOK
@@ -164,6 +167,7 @@ object MoveClassifier {
 data class CustomClassRule(
     val id: String,
     val label: String,
+    val result: MoveClass = MoveClass.BEST,
     val test: (uci: String, san: String, mover: String, ply: Int, before: Int, after: Int, cpLoss: Int?) -> Boolean,
 )
 

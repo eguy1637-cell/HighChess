@@ -333,7 +333,7 @@ class AnalysisController(
         for (u in ucis) {
             val info = ChessUtil.moveInfo(fen, u) ?: break
             out += LocalMove(
-                uci = info.uci, san = info.san, fenAfter = info.fenAfter,
+                uci = info.uci, san = info.san, fenBefore = fen, fenAfter = info.fenAfter,
                 captured = info.captured != null, isCastle = info.isCastle,
                 isPromotion = info.isPromotion, isCheck = info.isCheck, isMate = info.isMate,
             )

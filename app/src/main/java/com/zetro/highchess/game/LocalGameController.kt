@@ -25,6 +25,7 @@ enum class LocalMode { LOCAL, ENGINE }
 data class LocalMove(
     val uci: String,
     val san: String,
+    val fenBefore: String = "",
     val fenAfter: String,
     val captured: Boolean = false,
     val isCastle: Boolean = false,
@@ -235,6 +236,7 @@ class LocalGameController(
         val move = LocalMove(
             uci = info.uci,
             san = info.san,
+            fenBefore = g.fen,
             fenAfter = info.fenAfter,
             captured = info.captured != null,
             isCastle = info.isCastle,
@@ -610,7 +612,7 @@ class LocalGameController(
             for (u in ucis) {
                 val info = ChessUtil.moveInfo(fen, u) ?: break
                 moves += LocalMove(
-                    uci = info.uci, san = info.san, fenAfter = info.fenAfter,
+                    uci = info.uci, san = info.san, fenBefore = fen, fenAfter = info.fenAfter,
                     captured = info.captured != null, isCastle = info.isCastle,
                     isPromotion = info.isPromotion, isCheck = info.isCheck, isMate = info.isMate,
                 )
