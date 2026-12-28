@@ -154,8 +154,7 @@ class PluginManager(
                     description = o.optString("description", ""),
                     enabled = o.optBoolean("enabled", true),
                     order = o.optInt("order", i),
-                    permissions = (o.optString("permissions", "").split(',', ' ', ';') + o.optJSONArray("permissions")?.let { arr -> (0 until arr.length()).map { arr.optString(it) } } ?: emptyList())
-                        .map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toMutableSet(),
+                    permissions = parsePermissions(o),
                     minApi = o.optInt("minApi", 1),
                     entry = o.optString("entry", ""),
                 )
@@ -190,6 +189,23 @@ class PluginManager(
         } catch (e: Exception) {
             // ignore write errors
         }
+    }
+
+    private fun parsePermissions(o: JSONObject): MutableSet<String> {
+        val out = mutableSetOf<String>()
+        val raw = o.optString("permissions", "")
+        for (part in raw.split(',', ' ', ';')) {
+            val p = part.trim().lowercase()
+            if (p.isNotEmpty()) out.add(p)
+        }
+        val arr = o.optJSONArray("permissions")
+        if (arr != null) {
+            for (k in 0 until arr.length()) {
+                val p = arr.optString(k).trim().lowercase()
+                if (p.isNotEmpty()) out.add(p)
+            }
+        }
+        return out
     }
 
     private fun sortedRuntimes(): List<PluginRuntime> = runtimes.values.sortedBy { it.meta.order }
