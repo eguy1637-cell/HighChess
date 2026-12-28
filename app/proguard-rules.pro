@@ -1,0 +1,3 @@
+-keep class org.luaj.** { *; }
+-dontwarn org.luaj.**
+-keep class com.github.bhlangonijr.chesslib.** { *; }

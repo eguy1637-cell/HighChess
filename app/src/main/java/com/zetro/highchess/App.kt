@@ -1,0 +1,77 @@
+package com.zetro.highchess
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import com.zetro.highchess.core.Prefs
+import com.zetro.highchess.game.GameController
+import com.zetro.highchess.game.LobbyController
+import com.zetro.highchess.net.AuthStore
+import com.zetro.highchess.net.LichessApi
+import com.zetro.highchess.plugins.PluginManager
+import com.zetro.highchess.puzzle.PuzzleController
+import com.zetro.highchess.watch.WatchController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+
+class App : Application() {
+    lateinit var prefs: Prefs
+    lateinit var api: LichessApi
+    lateinit var scope: CoroutineScope
+    lateinit var plugins: PluginManager
+    lateinit var auth: AuthStore
+    lateinit var game: GameController
+    lateinit var lobby: LobbyController
+    lateinit var puzzle: PuzzleController
+    lateinit var watch: WatchController
+
+    val navRequest = MutableStateFlow<String?>(null)
+    val currentTab = MutableStateFlow("home")
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = Prefs(this)
+        api = LichessApi(prefs)
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        plugins = PluginManager(this, prefs, api, scope)
+        auth = AuthStore(prefs, api, scope, plugins)
+        game = GameController(api, auth, plugins, scope)
+        lobby = LobbyController(api, auth, plugins, scope) { id -> game.onServerGameStart(id, true) }
+        puzzle = PuzzleController(api, prefs, plugins, scope)
+        watch = WatchController(api, plugins, scope)
+
+        plugins.gameSnapshot = { game.currentSnapshot() }
+        plugins.puzzleSnapshot = { puzzle.currentSnapshot() }
+        plugins.watchSnapshot = { watch.currentSnapshot() }
+        plugins.gamePlay = { uci -> game.playUci(uci) }
+        plugins.gameResign = { game.resign() }
+        plugins.gameOfferDraw = { game.offerDraw() }
+        plugins.gameAbort = { game.abort() }
+        plugins.seekAction = { t, i, r -> lobby.startSeek(t, i, r) }
+        plugins.cancelSeekAction = { lobby.cancelSeek() }
+        plugins.openTabAction = { tab -> navRequest.value = tab }
+        plugins.currentTabProvider = { currentTab.value }
+        plugins.onToast = { msg ->
+            Handler(Looper.getMainLooper()).post { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() }
+        }
+        plugins.onOpenUrl = { url ->
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                } catch (e: Exception) {
+                    // ignore invalid url
+                }
+            }
+        }
+        auth.onChanged = { lobby.onAuthChanged() }
+        lobby.onAuthChanged()
+        plugins.start()
+    }
+}

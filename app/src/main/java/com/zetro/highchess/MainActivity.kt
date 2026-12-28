@@ -1,0 +1,56 @@
+package com.zetro.highchess
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import com.zetro.highchess.core.HighChessTheme
+import com.zetro.highchess.core.LocalBoardPalette
+import com.zetro.highchess.core.boardPalette
+import com.zetro.highchess.ui.AppRoot
+
+class MainActivity : ComponentActivity() {
+    private lateinit var app: App
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        app = application as App
+        handleIntent(intent)
+        setContent {
+            val overrides by app.plugins.themeOverrides.collectAsState()
+            val boardTheme by app.prefs.boardTheme.collectAsState()
+            val palette = boardPalette(boardTheme, overrides)
+            HighChessTheme(overrides) {
+                CompositionLocalProvider(LocalBoardPalette provides palette) {
+                    AppRoot(app)
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "highchess" && data.host == "login-callback") {
+            app.auth.handleCallback(data)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        app.plugins.dispatch("app.resume", emptyMap<String, Any?>())
+    }
+
+    override fun onPause() {
+        super.onPause()
+        app.plugins.dispatch("app.pause", emptyMap<String, Any?>())
+    }
+}

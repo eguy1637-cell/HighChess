@@ -1,0 +1,471 @@
+package com.zetro.highchess.plugins
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import com.zetro.highchess.core.Prefs
+import com.zetro.highchess.net.LichessApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import org.luaj.vm2.Globals
+import org.luaj.vm2.LuaValue
+import java.io.File
+import java.util.concurrent.Executors
+
+data class PluginMeta(
+    var id: String,
+    var name: String,
+    var version: String,
+    var author: String,
+    var description: String,
+    var enabled: Boolean,
+    var order: Int,
+)
+
+data class PluginInfo(
+    val id: String,
+    val name: String,
+    val version: String,
+    val author: String,
+    val description: String,
+    val enabled: Boolean,
+    val error: String?,
+    val actions: List<String>,
+    val menuItems: List<String>,
+    val order: Int,
+)
+
+class PluginRuntime(val meta: PluginMeta, val file: File) {
+    var globals: Globals? = null
+    var error: String? = null
+    val hooks = mutableMapOf<String, MutableList<LuaValue>>()
+    val actions = linkedMapOf<String, LuaValue>()
+    val menuItems = linkedMapOf<String, LuaValue>()
+    val logs = ArrayDeque<String>()
+    val theme = linkedMapOf<String, String>()
+
+    fun reset() {
+        globals = null
+        error = null
+        hooks.clear()
+        actions.clear()
+        menuItems.clear()
+        theme.clear()
+    }
+}
+
+class PluginManager(
+    private val context: Context,
+    private val prefs: Prefs,
+    val api: LichessApi,
+    private val scope: CoroutineScope,
+) {
+    private val dir = File(context.filesDir, "plugins").apply { mkdirs() }
+    private val indexFile = File(dir, "index.json")
+    private val executor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val runtimes = linkedMapOf<String, PluginRuntime>()
+
+    val infos = MutableStateFlow<List<PluginInfo>>(emptyList())
+    val themeOverrides = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    var onToast: ((String) -> Unit)? = null
+    var onOpenUrl: ((String) -> Unit)? = null
+    var gameSnapshot: () -> Map<String, Any?>? = { null }
+    var puzzleSnapshot: () -> Map<String, Any?>? = { null }
+    var watchSnapshot: () -> Map<String, Any?>? = { null }
+    var gamePlay: (String) -> Unit = {}
+    var gameResign: () -> Unit = {}
+    var gameOfferDraw: () -> Unit = {}
+    var gameAbort: () -> Unit = {}
+    var seekAction: (Int, Int, Boolean) -> Unit = { _, _, _ -> }
+    var cancelSeekAction: () -> Unit = {}
+    var openTabAction: (String) -> Unit = {}
+    var currentTabProvider: () -> String = { "home" }
+
+    private val allowedThemeKeys = setOf(
+        "background", "surface", "primary", "text",
+        "boardLight", "boardDark", "highlight",
+    )
+
+    init {
+        loadIndex()
+    }
+
+    fun start() {
+        if (prefs.pluginMaster.value) {
+            runtimes.values.filter { it.meta.enabled }.sortedBy { it.meta.order }.forEach { loadRuntime(it) }
+        }
+    }
+
+    @Synchronized
+    private fun loadIndex() {
+        if (!indexFile.exists()) {
+            publishLocked()
+            return
+        }
+        try {
+            val arr = JSONArray(indexFile.readText())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val id = o.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val meta = PluginMeta(
+                    id = id,
+                    name = o.optString("name", id),
+                    version = o.optString("version", "1.0"),
+                    author = o.optString("author", ""),
+                    description = o.optString("description", ""),
+                    enabled = o.optBoolean("enabled", true),
+                    order = o.optInt("order", i),
+                )
+                runtimes[id] = PluginRuntime(meta, File(dir, o.optString("file", "$id.lua")))
+            }
+        } catch (e: Exception) {
+            // ignore broken index
+        }
+        publishLocked()
+    }
+
+    @Synchronized
+    private fun saveIndexLocked() {
+        try {
+            val arr = JSONArray()
+            for (rt in sortedRuntimes()) {
+                val o = JSONObject()
+                o.put("id", rt.meta.id)
+                o.put("name", rt.meta.name)
+                o.put("version", rt.meta.version)
+                o.put("author", rt.meta.author)
+                o.put("description", rt.meta.description)
+                o.put("enabled", rt.meta.enabled)
+                o.put("order", rt.meta.order)
+                o.put("file", rt.file.name)
+                arr.put(o)
+            }
+            indexFile.writeText(arr.toString())
+        } catch (e: Exception) {
+            // ignore write errors
+        }
+    }
+
+    private fun sortedRuntimes(): List<PluginRuntime> = runtimes.values.sortedBy { it.meta.order }
+
+    private fun publishLocked() {
+        infos.value = sortedRuntimes().map { rt ->
+            PluginInfo(
+                id = rt.meta.id,
+                name = rt.meta.name,
+                version = rt.meta.version,
+                author = rt.meta.author,
+                description = rt.meta.description,
+                enabled = rt.meta.enabled,
+                error = rt.error,
+                actions = rt.actions.keys.toList(),
+                menuItems = rt.menuItems.keys.toList(),
+                order = rt.meta.order,
+            )
+        }
+        val merged = linkedMapOf<String, String>()
+        if (prefs.pluginMaster.value) {
+            for (rt in sortedRuntimes()) {
+                if (rt.meta.enabled && rt.globals != null) merged.putAll(rt.theme)
+            }
+        }
+        themeOverrides.value = merged
+    }
+
+    private fun publish() {
+        synchronized(this) { publishLocked() }
+    }
+
+    fun toast(text: String) {
+        mainHandler.post { onToast?.invoke(text) }
+    }
+
+    fun log(rt: PluginRuntime, message: String) {
+        synchronized(this) {
+            if (rt.logs.size >= 300) rt.logs.removeFirst()
+            rt.logs.addLast(message)
+        }
+    }
+
+    fun logsFor(id: String): List<String> = synchronized(this) {
+        runtimes[id]?.logs?.toList() ?: emptyList()
+    }
+
+    fun importFromUri(uri: Uri) {
+        scope.launch(Dispatchers.IO) {
+            val text = try {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            } catch (e: Exception) {
+                null
+            }
+            if (text.isNullOrBlank()) {
+                toast("Не удалось прочитать файл")
+                return@launch
+            }
+            if (text.length > 600_000) {
+                toast("Файл плагина слишком большой")
+                return@launch
+            }
+            val display = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "plugin"
+            importText(text, display)
+        }
+    }
+
+    private fun metaValue(text: String, key: String): String? {
+        val regex = Regex("""(?im)^\s*--\s*@?${Regex.escape(key)}\s*[:\-]?\s*(.+?)\s*$""")
+        return regex.find(text)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    @Synchronized
+    private fun importText(text: String, displayName: String) {
+        val baseId = displayName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "plugin" }
+        var id = baseId
+        var n = 2
+        while (runtimes.containsKey(id) || File(dir, "$id.lua").exists()) {
+            id = "${baseId}_${n++}"
+        }
+        val display = displayName.replace('_', ' ').replace('-', ' ').trim().ifBlank { id }
+        val meta = PluginMeta(
+            id = id,
+            name = metaValue(text, "name") ?: display,
+            version = metaValue(text, "version") ?: "1.0",
+            author = metaValue(text, "author") ?: "—",
+            description = metaValue(text, "description") ?: "Lua-плагин",
+            enabled = true,
+            order = (runtimes.values.maxOfOrNull { it.meta.order } ?: -1) + 1,
+        )
+        val file = File(dir, "$id.lua")
+        try {
+            file.writeText(text)
+        } catch (e: Exception) {
+            toast("Не удалось сохранить плагин")
+            return
+        }
+        val rt = PluginRuntime(meta, file)
+        runtimes[id] = rt
+        saveIndexLocked()
+        publishLocked()
+        toast("Плагин добавлен: ${meta.name}")
+        if (prefs.pluginMaster.value) loadRuntime(rt)
+    }
+
+    fun loadRuntime(rt: PluginRuntime) {
+        synchronized(this) {
+            rt.reset()
+            publishLocked()
+        }
+        executor.execute {
+            synchronized(this) {
+                if (!rt.meta.enabled || !prefs.pluginMaster.value) return@execute
+                if (rt.globals != null) return@execute
+                val globals = LuaEngine.create(this, rt)
+                rt.globals = globals
+                try {
+                    val script = rt.file.readText()
+                    val chunk = globals.load(script, rt.meta.id)
+                    chunk.call()
+                    rt.error = null
+                } catch (t: Throwable) {
+                    rt.error = t.message ?: t.toString()
+                    rt.globals = null
+                    rt.hooks.clear()
+                    rt.actions.clear()
+                    rt.menuItems.clear()
+                    rt.theme.clear()
+                    if (rt.logs.size >= 300) rt.logs.removeFirst()
+                    rt.logs.addLast("Ошибка загрузки: ${rt.error}")
+                }
+                publishLocked()
+            }
+            if (rt.error == null && rt.globals != null) {
+                dispatchTo(rt, "plugin.enabled", emptyMap<String, Any?>())
+                dispatchTo(rt, "app.start", appInfoMap())
+            }
+        }
+    }
+
+    private fun appInfoMap(): Map<String, Any?> = mapOf("name" to "HighChess", "version" to "1.0.0")
+
+    fun setEnabled(id: String, enabled: Boolean) {
+        val rt: PluginRuntime
+        val disabledFns: List<LuaValue>
+        synchronized(this) {
+            rt = runtimes[id] ?: return
+            disabledFns = if (!enabled) rt.hooks["plugin.disabled"]?.toList() ?: emptyList() else emptyList()
+            rt.meta.enabled = enabled
+            saveIndexLocked()
+            if (enabled) {
+                publishLocked()
+            } else {
+                rt.reset()
+                publishLocked()
+            }
+        }
+        if (enabled) {
+            if (prefs.pluginMaster.value) loadRuntime(rt)
+        } else {
+            executor.execute { disabledFns.forEach { runCatching { it.call() } } }
+        }
+    }
+
+    fun setMaster(enabled: Boolean) {
+        prefs.setPluginMaster(enabled)
+        val toLoad: List<PluginRuntime>
+        synchronized(this) {
+            if (!enabled) {
+                runtimes.values.forEach { it.reset() }
+                publishLocked()
+                return
+            }
+            toLoad = sortedRuntimes().filter { it.meta.enabled }
+            publishLocked()
+        }
+        toLoad.forEach { loadRuntime(it) }
+    }
+
+    fun move(id: String, delta: Int) {
+        synchronized(this) {
+            val list = sortedRuntimes().toMutableList()
+            val index = list.indexOfFirst { it.meta.id == id }
+            if (index < 0) return
+            val target = index + delta
+            if (target < 0 || target >= list.size) return
+            val tmp = list[index]
+            list[index] = list[target]
+            list[target] = tmp
+            list.forEachIndexed { i, rt -> rt.meta.order = i }
+            saveIndexLocked()
+            publishLocked()
+        }
+    }
+
+    fun delete(id: String) {
+        synchronized(this) {
+            val rt = runtimes.remove(id) ?: return
+            rt.reset()
+            runCatching { rt.file.delete() }
+            sortedRuntimes().forEachIndexed { i, r -> r.meta.order = i }
+            saveIndexLocked()
+            publishLocked()
+        }
+    }
+
+    fun reload(id: String) {
+        val rt = synchronized(this) { runtimes[id] } ?: return
+        if (prefs.pluginMaster.value) loadRuntime(rt)
+    }
+
+    fun registerHook(rt: PluginRuntime, event: String, fn: LuaValue) {
+        synchronized(this) {
+            rt.hooks.getOrPut(event) { mutableListOf() }.add(fn)
+        }
+    }
+
+    fun registerAction(rt: PluginRuntime, label: String, fn: LuaValue) {
+        synchronized(this) {
+            rt.actions[label] = fn
+            publishLocked()
+        }
+    }
+
+    fun registerMenuItem(rt: PluginRuntime, label: String, fn: LuaValue) {
+        synchronized(this) {
+            rt.menuItems[label] = fn
+            publishLocked()
+        }
+    }
+
+    fun dispatch(event: String, data: Any?) {
+        if (!prefs.pluginMaster.value) return
+        val targets = synchronized(this) {
+            sortedRuntimes().filter { it.meta.enabled && it.globals != null }
+        }
+        if (targets.isEmpty()) return
+        executor.execute {
+            for (rt in targets) {
+                if (prefs.pluginMaster.value && rt.meta.enabled && rt.globals != null) {
+                    dispatchTo(rt, event, data)
+                }
+            }
+        }
+    }
+
+    private fun dispatchTo(rt: PluginRuntime, event: String, data: Any?) {
+        val fns = synchronized(this) { rt.hooks[event]?.toList() ?: emptyList() }
+        if (fns.isEmpty()) return
+        val luaData = LuaEngine.toLua(data)
+        for (fn in fns) {
+            try {
+                fn.call(luaData)
+            } catch (t: Throwable) {
+                log(rt, "Ошибка [${event}]: ${t.message ?: t}")
+            }
+        }
+    }
+
+    fun invokeAction(id: String, label: String, menu: Boolean = false) {
+        val fn = synchronized(this) {
+            val rt = runtimes[id] ?: return
+            if (menu) rt.menuItems[label] else rt.actions[label]
+        } ?: return
+        executor.execute {
+            try {
+                fn.call()
+            } catch (t: Throwable) {
+                synchronized(this) {
+                    val rt = runtimes[id] ?: return@synchronized
+                    if (rt.logs.size >= 300) rt.logs.removeFirst()
+                    rt.logs.addLast("Ошибка действия [$label]: ${t.message ?: t}")
+                }
+            }
+        }
+    }
+
+    fun setTheme(rt: PluginRuntime, key: String, value: String) {
+        if (key !in allowedThemeKeys) {
+            log(rt, "Неизвестный ключ темы: $key")
+            return
+        }
+        synchronized(this) {
+            rt.theme[key] = value
+            publishLocked()
+        }
+    }
+
+    fun resetTheme(rt: PluginRuntime) {
+        synchronized(this) {
+            rt.theme.clear()
+            publishLocked()
+        }
+    }
+
+    fun activeTheme(key: String): String? = themeOverrides.value[key]
+
+    fun apiToken(): String? = prefs.token
+
+    // Storage helpers for Lua plugins
+    private fun sp(rt: PluginRuntime) = context.getSharedPreferences("plugin_${rt.meta.id}", Context.MODE_PRIVATE)
+
+    fun storageGet(rt: PluginRuntime, key: String, default: String?): String? = sp(rt).getString(key, default)
+
+    fun storageSet(rt: PluginRuntime, key: String, value: String) {
+        sp(rt).edit().putString(key, value).apply()
+    }
+
+    fun storageRemove(rt: PluginRuntime, key: String) {
+        sp(rt).edit().remove(key).apply()
+    }
+
+    fun storageKeys(rt: PluginRuntime): List<String> = sp(rt).all.keys.toList()
+
+    fun storageClear(rt: PluginRuntime) {
+        sp(rt).edit().clear().apply()
+    }
+}
