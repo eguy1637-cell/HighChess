@@ -51,6 +51,9 @@ fun PuzzleScreen(app: App) {
     val solvedCount by app.prefs.puzzleSolved.collectAsState()
     val failedCount by app.prefs.puzzleFailed.collectAsState()
     val showCoords by app.prefs.showCoords.collectAsState()
+    val pieceSet by app.prefs.pieceSet.collectAsState()
+    val boardTexture by app.prefs.boardTexture.collectAsState()
+    val animations by app.prefs.showAnimations.collectAsState()
     val palette = LocalBoardPalette.current
 
     var selected by remember { mutableStateOf<String?>(null) }
@@ -217,6 +220,9 @@ fun PuzzleScreen(app: App) {
                     showCoords = showCoords,
                     interactive = interactive,
                     palette = palette,
+                    pieceSet = pieceSet,
+                    texture = boardTexture,
+                    animate = animations,
                     onSquareTap = { onSquareTap(it) },
                 )
                 Spacer(Modifier.height(10.dp))

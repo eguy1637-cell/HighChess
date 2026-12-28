@@ -129,6 +129,9 @@ fun GameScreen(
 ) {
     val context = LocalContext.current
     val showCoords by app.prefs.showCoords.collectAsState()
+    val pieceSet by app.prefs.pieceSet.collectAsState()
+    val boardTexture by app.prefs.boardTexture.collectAsState()
+    val animations by app.prefs.showAnimations.collectAsState()
     val palette = LocalBoardPalette.current
 
     var selected by remember(g.gameId) { mutableStateOf<String?>(null) }
@@ -297,6 +300,16 @@ fun GameScreen(
                     showCoords = showCoords,
                     interactive = !g.finished && g.myTurn && !g.movePending && g.connected,
                     palette = palette,
+                    pieceSet = pieceSet,
+                    texture = boardTexture,
+                    animate = animations,
+                    canDrag = { sq ->
+                        if (g.finished || !g.myTurn || g.movePending || !g.connected) false
+                        else run {
+                            val piece = ChessUtil.pieceAt(g.fen, sq)
+                            piece != null && ((myColor == "white") == piece.isUpperCase())
+                        }
+                    },
                     onSquareTap = { onSquareTap(it) },
                 )
                 Spacer(Modifier.height(6.dp))

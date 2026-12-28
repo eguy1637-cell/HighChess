@@ -99,6 +99,8 @@ private fun WatchPlayerBar(player: WatchPlayer, clockSeconds: Int, active: Boole
 fun WatchScreen(app: App) {
     val ui by app.watch.ui.collectAsState()
     val showCoords by app.prefs.showCoords.collectAsState()
+    val pieceSet by app.prefs.pieceSet.collectAsState()
+    val boardTexture by app.prefs.boardTexture.collectAsState()
     val palette = LocalBoardPalette.current
 
     LaunchedEffect(Unit) {
@@ -191,6 +193,8 @@ fun WatchScreen(app: App) {
                     showCoords = showCoords,
                     interactive = false,
                     palette = palette,
+                    pieceSet = pieceSet,
+                    texture = boardTexture,
                 )
                 if (s.loading) {
                     Box(

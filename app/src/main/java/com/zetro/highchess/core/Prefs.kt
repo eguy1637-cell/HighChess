@@ -75,6 +75,13 @@ class Prefs(context: Context) {
     val soundVolume = MutableStateFlow(sp.getInt("sound_volume", 75))
     val pieceSet = MutableStateFlow(sp.getString("piece_set", "classic") ?: "classic")
     val showAnimations = MutableStateFlow(sp.getBoolean("animations", true))
+    val themeMode = MutableStateFlow(sp.getString("theme_mode", "dark") ?: "dark")
+    val fontKey = MutableStateFlow(sp.getString("font_key", "sans") ?: "sans")
+    val boardTexture = MutableStateFlow(sp.getString("board_texture", "none") ?: "none")
+
+    fun setThemeMode(v: String) { themeMode.value = v; sp.edit().putString("theme_mode", v).apply() }
+    fun setFontKey(v: String) { fontKey.value = v; sp.edit().putString("font_key", v).apply() }
+    fun setBoardTexture(v: String) { boardTexture.value = v; sp.edit().putString("board_texture", v).apply() }
 
     var localGameJson: String?
         get() = sp.getString("local_game", null)

@@ -1,12 +1,14 @@
 package com.zetro.highchess
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import com.zetro.highchess.core.HighChessColors
 import com.zetro.highchess.core.HighChessTheme
 import com.zetro.highchess.core.LocalBoardPalette
 import com.zetro.highchess.core.boardPalette
@@ -22,6 +24,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             val overrides by app.plugins.themeOverrides.collectAsState()
             val boardTheme by app.prefs.boardTheme.collectAsState()
+            val themeMode by app.prefs.themeMode.collectAsState()
+            val fontKey by app.prefs.fontKey.collectAsState()
+            val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            val dark = when (themeMode) {
+                "light" -> false
+                "dark", "amoled" -> true
+                else -> systemDark
+            }
+            HighChessColors.apply(dark = dark, amoled = themeMode == "amoled", overrides = overrides, font = fontKey)
             val palette = boardPalette(boardTheme, overrides)
             HighChessTheme(overrides) {
                 CompositionLocalProvider(LocalBoardPalette provides palette) {

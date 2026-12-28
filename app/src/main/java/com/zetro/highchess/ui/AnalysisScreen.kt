@@ -133,6 +133,7 @@ fun AnalysisScreen(
     val overrides by app.plugins.themeOverrides.collectAsState()
     val showCoords by app.prefs.showCoords.collectAsState()
     val pieceSet by app.prefs.pieceSet.collectAsState()
+    val boardTexture by app.prefs.boardTexture.collectAsState()
     val palette = remember(boardTheme, overrides) { boardPalette(boardTheme, overrides) }
 
     var flipped by remember { mutableStateOf(false) }
@@ -373,6 +374,7 @@ private fun AnalysisContent(app: App, ui: AnalysisUi, flipped: Boolean, onFlip: 
                     interactive = false,
                     palette = palette,
                     pieceSet = pieceSet,
+                    texture = boardTexture,
                 )
             }
         }

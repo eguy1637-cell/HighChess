@@ -309,6 +309,7 @@ private fun ActiveLocalGame(app: App, g: LocalGameUi, onBack: () -> Unit) {
     val boardTheme by app.prefs.boardTheme.collectAsState()
     val overrides by app.plugins.themeOverrides.collectAsState()
     val pieceSet by app.prefs.pieceSet.collectAsState()
+    val boardTexture by app.prefs.boardTexture.collectAsState()
     val showCoords by app.prefs.showCoords.collectAsState()
     val soundOn by app.prefs.soundOn.collectAsState()
     val volume by app.prefs.soundVolume.collectAsState()
@@ -438,6 +439,7 @@ private fun ActiveLocalGame(app: App, g: LocalGameUi, onBack: () -> Unit) {
                 interactive = interactive,
                 palette = palette,
                 pieceSet = pieceSet,
+                texture = boardTexture,
                 canDrag = canDrag,
                 onSquareTap = onSquareTap,
             )

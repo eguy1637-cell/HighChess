@@ -133,6 +133,8 @@ private val LESSONS = listOf(
 fun LearnScreen(app: App) {
     var expandedId by remember { mutableStateOf<String?>(null) }
     val showCoords by app.prefs.showCoords.collectAsState()
+    val pieceSet by app.prefs.pieceSet.collectAsState()
+    val boardTexture by app.prefs.boardTexture.collectAsState()
     val palette = LocalBoardPalette.current
 
     Column(
@@ -199,6 +201,8 @@ fun LearnScreen(app: App) {
                                     showCoords = showCoords,
                                     interactive = false,
                                     palette = palette,
+                                    pieceSet = pieceSet,
+                                    texture = boardTexture,
                                 )
                                 Spacer(Modifier.height(10.dp))
                             }

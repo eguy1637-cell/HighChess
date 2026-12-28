@@ -2,6 +2,9 @@ package com.zetro.highchess.ui
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -11,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +67,10 @@ private fun glyphFor(ch: Char): String = when (ch.lowercaseChar()) {
     else -> ""
 }
 
+/**
+ * Шахматная доска: drag&drop и выбор нажатием, подсветки, координаты,
+ * наборы фигур, текстуры клеток и плавная анимация ходов.
+ */
 @Composable
 fun ChessBoard(
     fen: String,
@@ -76,6 +84,8 @@ fun ChessBoard(
     interactive: Boolean = true,
     palette: BoardPalette = LocalBoardPalette.current,
     pieceSet: String = "classic",
+    texture: String = "none",
+    animate: Boolean = true,
     canDrag: (String) -> Boolean = { false },
     onSquareTap: (String) -> Unit = {},
 ) {
@@ -83,6 +93,26 @@ fun ChessBoard(
     var size by remember { mutableStateOf(IntSize.Zero) }
     var dragFrom by remember { mutableStateOf<String?>(null) }
     var dragPos by remember { mutableStateOf(Offset.Zero) }
+    val animProgress = remember { Animatable(1f) }
+    var animMove by remember { mutableStateOf<String?>(null) }
+    var firstRender by remember { mutableStateOf(true) }
+
+    LaunchedEffect(fen, lastMove, animate) {
+        if (firstRender) {
+            firstRender = false
+            return@LaunchedEffect
+        }
+        val lm = lastMove
+        val valid = animate && lm != null && lm.length >= 4 &&
+            pieces.containsKey(lm.substring(2, 4)) && !pieces.containsKey(lm.substring(0, 2))
+        if (valid && lm != null) {
+            animMove = lm
+            animProgress.snapTo(0f)
+            animProgress.animateTo(1f, tween(durationMillis = 190, easing = FastOutSlowInEasing))
+            animMove = null
+        }
+    }
+
     val lastSquares = remember(lastMove) {
         if (lastMove != null && lastMove.length >= 4) setOf(lastMove.substring(0, 2), lastMove.substring(2, 4)) else emptySet()
     }
@@ -104,7 +134,7 @@ fun ChessBoard(
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(2.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(palette.dark)
             .onSizeChanged { size = it }
             .pointerInput(interactive, orientation) {
@@ -144,8 +174,9 @@ fun ChessBoard(
                             break
                         }
                         if (!dragging) {
-                            val slop = viewConfiguration.touchSlop
-                            if (hypot((ch.position - down.position).x, (ch.position - down.position).y) > slop) {
+                            val dx = ch.position.x - down.position.x
+                            val dy = ch.position.y - down.position.y
+                            if (hypot(dx, dy) > viewConfiguration.touchSlop) {
                                 dragging = true
                                 dragFrom = from
                                 dragPos = ch.position
@@ -161,10 +192,19 @@ fun ChessBoard(
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val sq = this.size.width / 8f
-            val boardTop = 0f
             val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 typeface = Typeface.create("sans-serif", Typeface.NORMAL)
                 textAlign = Paint.Align.CENTER
+            }
+
+            fun centerFor(name: String): Offset? {
+                if (name.length < 2) return null
+                val f = name[0] - 'a'
+                val r = name[1] - '1'
+                if (f !in 0..7 || r !in 0..7) return null
+                val col = if (orientation == "white") f else 7 - f
+                val row = if (orientation == "white") 7 - r else r
+                return Offset(col * sq + sq / 2f, row * sq + sq / 2f)
             }
 
             for (row in 0..7) {
@@ -173,12 +213,33 @@ fun ChessBoard(
                     val rank = if (orientation == "white") 7 - row else row
                     val name = squareName(file, rank)
                     val light = (file + rank) % 2 == 1
-                    val topLeft = Offset(col * sq, boardTop + row * sq)
+                    val topLeft = Offset(col * sq, row * sq)
                     drawRect(
                         color = if (light) palette.light else palette.dark,
                         topLeft = topLeft,
                         size = Size(sq, sq),
                     )
+                    if (texture == "wood") {
+                        val grain = if (light) Color(0x16000000) else Color(0x1AFFFFFF)
+                        for (k in 1..3) {
+                            val y0 = row * sq + sq * k / 4f
+                            val shift = if ((file + rank + k) % 2 == 0) sq * 0.035f else -sq * 0.035f
+                            drawLine(
+                                color = grain,
+                                start = Offset(col * sq, y0),
+                                end = Offset(col * sq + sq, y0 + shift),
+                                strokeWidth = sq * 0.04f,
+                            )
+                        }
+                    } else if (texture == "fabric") {
+                        val weave = if (light) Color(0x10000000) else Color(0x16FFFFFF)
+                        for (k in 0..3) {
+                            val x = col * sq + sq * k / 4f
+                            drawLine(weave, Offset(x, row * sq), Offset(x, row * sq + sq), strokeWidth = 1.2f)
+                            val y = row * sq + sq * k / 4f
+                            drawLine(weave, Offset(col * sq, y), Offset(col * sq + sq, y), strokeWidth = 1.2f)
+                        }
+                    }
                     if (name in lastSquares) {
                         drawRect(color = palette.lastMove, topLeft = topLeft, size = Size(sq, sq))
                     }
@@ -193,21 +254,16 @@ fun ChessBoard(
 
             for (target in legalTargets) {
                 if (target.length < 2) continue
-                val file = target[0] - 'a'
-                val rank = target[1] - '1'
-                if (file !in 0..7 || rank !in 0..7) continue
-                val col = if (orientation == "white") file else 7 - file
-                val row = if (orientation == "white") 7 - rank else rank
-                val center = Offset(col * sq + sq / 2f, boardTop + row * sq + sq / 2f)
+                val c = centerFor(target) ?: continue
                 if (pieces.containsKey(target)) {
                     drawCircle(
                         color = palette.legalDot,
                         radius = sq * 0.44f,
-                        center = center,
+                        center = c,
                         style = Stroke(width = sq * 0.07f),
                     )
                 } else {
-                    drawCircle(color = palette.legalDot, radius = sq * 0.16f, center = center)
+                    drawCircle(color = palette.legalDot, radius = sq * 0.16f, center = c)
                 }
             }
 
@@ -221,7 +277,7 @@ fun ChessBoard(
                     val light = (file + rank) % 2 == 1
                     textPaint.color = (if (light) palette.coordOnLight else palette.coordOnDark).toArgb()
                     val x = col * sq + sq - sq * 0.13f
-                    val y = boardTop + row * sq + sq - sq * 0.09f
+                    val y = row * sq + sq - sq * 0.09f
                     drawIntoCanvas { c -> c.nativeCanvas.drawText(label, x, y, textPaint) }
                 }
                 for (row in 0..7) {
@@ -232,11 +288,13 @@ fun ChessBoard(
                     val light = (file + rank) % 2 == 1
                     textPaint.color = (if (light) palette.coordOnLight else palette.coordOnDark).toArgb()
                     val x = col * sq + sq * 0.13f
-                    val y = boardTop + row * sq + sq * 0.24f
+                    val y = row * sq + sq * 0.24f
                     drawIntoCanvas { c -> c.nativeCanvas.drawText(label, x, y, textPaint) }
                 }
             }
 
+            val anim = animMove
+            val animTo = anim?.substring(2, 4)
             val dragging = dragFrom
             for (row in 0..7) {
                 for (col in 0..7) {
@@ -244,10 +302,23 @@ fun ChessBoard(
                     val rank = if (orientation == "white") 7 - row else row
                     val name = squareName(file, rank)
                     if (name == dragging) continue
+                    if (anim != null && name == animTo) continue
                     val ch = pieces[name] ?: continue
                     val cx = col * sq + sq / 2f
-                    val cy = boardTop + row * sq + sq / 2f
+                    val cy = row * sq + sq / 2f
                     drawPieceGlyph(textPaint, ch, cx, cy, sq, palette, pieceSet)
+                }
+            }
+
+            if (anim != null && animTo != null) {
+                val ch = pieces[animTo]
+                val fromC = centerFor(anim.substring(0, 2))
+                val toC = centerFor(animTo)
+                if (ch != null && fromC != null && toC != null) {
+                    val t = animProgress.value.coerceIn(0f, 1f)
+                    val cx = fromC.x + (toC.x - fromC.x) * t
+                    val cy = fromC.y + (toC.y - fromC.y) * t
+                    drawPieceGlyph(textPaint, ch, cx, cy, sq * 1.04f, palette, pieceSet)
                 }
             }
 
@@ -256,7 +327,6 @@ fun ChessBoard(
                 if (ch != null) {
                     val cx = dragPos.x.coerceIn(sq * 0.3f, this.size.width - sq * 0.3f)
                     val cy = dragPos.y.coerceIn(sq * 0.3f, this.size.height - sq * 0.3f) - sq * 0.18f
-                    // лёгкая тень под перетаскиваемой фигурой
                     drawCircle(
                         color = Color(0x44000000),
                         radius = sq * 0.34f,
@@ -269,6 +339,14 @@ fun ChessBoard(
     }
 }
 
+/**
+ * Наборы фигур (отрисовка глифами):
+
+ *  - classic: объёмные фигуры с обводкой;
+ *  - outline: контурные фигуры;
+ *  - solid: плоские однотонные фигуры;
+ *  - neon: фигуры с цветным свечением (цвет берётся из палитры).
+ */
 private fun DrawScope.drawPieceGlyph(
     paint: Paint,
     ch: Char,
@@ -287,38 +365,68 @@ private fun DrawScope.drawPieceGlyph(
     val baseline = cy - (fm.ascent + fm.descent) / 2f
     paint.strokeJoin = Paint.Join.ROUND
     paint.strokeCap = Paint.Cap.ROUND
-    if (pieceSet == "outline") {
-        paint.style = Paint.Style.FILL
-        paint.color = if (white) palette.lightPiece.copy(alpha = 0.32f * alpha).toArgb()
-        else palette.darkPiece.copy(alpha = 0.34f * alpha).toArgb()
-        drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = sq * 0.075f
-        paint.color = if (white) palette.pieceOutline.copy(alpha = alpha).toArgb()
-        else palette.lightPiece.copy(alpha = 0.62f * alpha).toArgb()
-        drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
-        paint.strokeWidth = sq * 0.032f
-        paint.color = if (white) palette.lightPiece.copy(alpha = alpha).toArgb()
-        else palette.darkPiece.copy(alpha = alpha).toArgb()
-        drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
-        return
-    }
-    if (white) {
-        paint.style = Paint.Style.FILL
-        paint.color = palette.lightPiece.copy(alpha = alpha).toArgb()
-        drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = sq * 0.035f
-        paint.color = palette.pieceOutline.copy(alpha = alpha).toArgb()
-        drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
-    } else {
-        paint.style = Paint.Style.FILL
-        paint.color = palette.darkPiece.copy(alpha = alpha).toArgb()
-        drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = sq * 0.025f
-        paint.color = palette.lightPiece.copy(alpha = 0.55f * alpha).toArgb()
-        drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
+
+    when (pieceSet) {
+        "outline" -> {
+            paint.style = Paint.Style.FILL
+            paint.color = (if (white) palette.lightPiece else palette.darkPiece).copy(alpha = 0.30f * alpha).toArgb()
+            drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = sq * 0.075f
+            paint.color = if (white) palette.pieceOutline.copy(alpha = alpha).toArgb()
+            else palette.lightPiece.copy(alpha = 0.62f * alpha).toArgb()
+            drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
+            paint.strokeWidth = sq * 0.032f
+            paint.color = (if (white) palette.lightPiece else palette.darkPiece).copy(alpha = alpha).toArgb()
+            drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
+        }
+        "solid" -> {
+            paint.style = Paint.Style.FILL
+            paint.color = (if (white) Color(0xFFF7F4EE) else Color(0xFF23201D)).copy(alpha = alpha).toArgb()
+            drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
+            if (white) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = sq * 0.022f
+                paint.color = Color(0x55000000).toArgb()
+                drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
+            }
+        }
+        "neon" -> {
+            val glow = if (white) Color(0xFF7FE7FF) else Color(0xFFFF8A5C)
+            paint.style = Paint.Style.FILL
+            paint.color = glow.copy(alpha = alpha).toArgb()
+            drawIntoCanvas { c ->
+                val nc = c.nativeCanvas
+                nc.drawText(glyph, cx, baseline, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = sq * 0.10f
+                paint.color = glow.copy(alpha = 0.22f * alpha).toArgb()
+                nc.drawText(glyph, cx, baseline, paint)
+            }
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = sq * 0.028f
+            paint.color = (if (white) Color(0xFF10313A) else Color(0xFF3A1A0C)).copy(alpha = alpha).toArgb()
+            drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
+        }
+        else -> {
+            if (white) {
+                paint.style = Paint.Style.FILL
+                paint.color = palette.lightPiece.copy(alpha = alpha).toArgb()
+                drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = sq * 0.035f
+                paint.color = palette.pieceOutline.copy(alpha = alpha).toArgb()
+                drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
+            } else {
+                paint.style = Paint.Style.FILL
+                paint.color = palette.darkPiece.copy(alpha = alpha).toArgb()
+                drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = sq * 0.025f
+                paint.color = palette.lightPiece.copy(alpha = 0.55f * alpha).toArgb()
+                drawIntoCanvas { c -> c.nativeCanvas.drawText(glyph, cx, baseline, paint) }
+            }
+        }
     }
 }
 
