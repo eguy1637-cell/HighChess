@@ -18,7 +18,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Settings
@@ -233,6 +237,40 @@ fun HomeScreen(
                 icon = Icons.Filled.School,
                 modifier = Modifier.weight(1f),
                 onClick = { onTab("learn") },
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            FeatureCard(
+                title = "Локальная игра",
+                subtitle = "Два игрока офлайн",
+                icon = Icons.Filled.People,
+                modifier = Modifier.weight(1f),
+                onClick = { onOpen("local") },
+            )
+            FeatureCard(
+                title = "Против Stockfish",
+                subtitle = "Движок и уровни силы",
+                icon = Icons.Filled.Computer,
+                modifier = Modifier.weight(1f),
+                onClick = { onOpen("engine") },
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            FeatureCard(
+                title = "История партий",
+                subtitle = "PGN, избранное, поиск",
+                icon = Icons.Filled.History,
+                modifier = Modifier.weight(1f),
+                onClick = { onOpen("history") },
+            )
+            FeatureCard(
+                title = "Анализ партии",
+                subtitle = "Оценка каждого хода",
+                icon = Icons.Filled.Insights,
+                modifier = Modifier.weight(1f),
+                onClick = { onOpen("analysis") },
             )
         }
         Spacer(Modifier.height(10.dp))

@@ -18,6 +18,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.School
@@ -151,6 +155,10 @@ fun MoreScreen(
         Spacer(Modifier.height(8.dp))
         Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
             MenuRow(Icons.Filled.PlayArrow, "Играть онлайн", "Быстрый поиск и вызовы игроков") { onOpen("play") }
+            MenuRow(Icons.Filled.People, "Локальная игра", "Два игрока на одном устройстве") { onOpen("local") }
+            MenuRow(Icons.Filled.Computer, "Против Stockfish", "Настоящий движок, уровни сложности") { onOpen("engine") }
+            MenuRow(Icons.Filled.History, "История партий", "Сыгранные и импортированные партии") { onOpen("history") }
+            MenuRow(Icons.Filled.Insights, "Анализ партии", "Оценка ходов и разбор ошибок") { onOpen("analysis") }
             MenuRow(Icons.Filled.Extension, "Задачи", "Тактические задачи Lichess") { onTab("puzzle") }
             MenuRow(Icons.Filled.Tv, "Lichess TV", "Прямые трансляции партий") { onTab("watch") }
             MenuRow(Icons.Filled.School, "Обучение", "Правила и основы стратегии") { onTab("learn") }

@@ -232,6 +232,21 @@ object LuaEngine {
                 if (f.isfunction()) manager.registerMenuItem(rt, label, f)
                 LuaValue.TRUE
             },
+            "sound" to fn { args ->
+                val name = args.optjstring(1, "move").lowercase()
+                val sfx = when (name) {
+                    "capture", "взятие" -> com.zetro.highchess.core.Sfx.Capture
+                    "castle", "рокировка" -> com.zetro.highchess.core.Sfx.Castle
+                    "check", "шах" -> com.zetro.highchess.core.Sfx.Check
+                    "end", "конец" -> com.zetro.highchess.core.Sfx.End
+                    "promote", "превращение" -> com.zetro.highchess.core.Sfx.Promote
+                    else -> com.zetro.highchess.core.Sfx.Move
+                }
+                manager.soundPlayer(sfx)
+                LuaValue.TRUE
+            },
+            "pieceSet" to fn { LuaValue.valueOf(manager.pieceSetProvider()) },
+            "boardTheme" to fn { LuaValue.valueOf(manager.boardThemeProvider()) },
         )
         g.set("ui", uiTbl)
 
@@ -384,14 +399,18 @@ object LuaEngine {
             "isStalemate" to fn { args -> LuaValue.valueOf(ChessUtil.isStalemate(args.checkjstring(1))) },
         ))
 
-        // game state / actions
+        // game state / actions (онлайн-партия или локальная, если онлайн нет)
+        fun currentGameSnapshot(): Map<String, Any?>? = manager.gameSnapshot() ?: manager.localGameSnapshot()
         g.set("game", lua(
-            "current" to fn { manager.gameSnapshot()?.let { toLua(it) } ?: LuaValue.NIL },
+            "current" to fn { currentGameSnapshot()?.let { toLua(it) } ?: LuaValue.NIL },
             "play" to fn { args -> manager.gamePlay(args.checkjstring(1)); LuaValue.TRUE },
             "resign" to fn { manager.gameResign(); LuaValue.TRUE },
             "offerDraw" to fn { manager.gameOfferDraw(); LuaValue.TRUE },
             "abort" to fn { manager.gameAbort(); LuaValue.TRUE },
-            "isMyTurn" to fn { LuaValue.valueOf((manager.gameSnapshot()?.get("myTurn") as? Boolean) == true) },
+            "isMyTurn" to fn { LuaValue.valueOf((currentGameSnapshot()?.get("myTurn") as? Boolean) == true) },
+        ))
+        g.set("localgame", lua(
+            "current" to fn { manager.localGameSnapshot()?.let { toLua(it) } ?: LuaValue.NIL },
         ))
 
         g.set("puzzle", lua(

@@ -76,9 +76,14 @@ class PluginManager(
 
     var onToast: ((String) -> Unit)? = null
     var onOpenUrl: ((String) -> Unit)? = null
+    val classRules = MutableStateFlow<List<com.zetro.highchess.analysis.CustomClassRule>>(emptyList())
     var gameSnapshot: () -> Map<String, Any?>? = { null }
+    var localGameSnapshot: () -> Map<String, Any?>? = { null }
     var puzzleSnapshot: () -> Map<String, Any?>? = { null }
     var watchSnapshot: () -> Map<String, Any?>? = { null }
+    var soundPlayer: (com.zetro.highchess.core.Sfx) -> Unit = {}
+    var pieceSetProvider: () -> String = { "classic" }
+    var boardThemeProvider: () -> String = { "brown" }
     var gamePlay: (String) -> Unit = {}
     var gameResign: () -> Unit = {}
     var gameOfferDraw: () -> Unit = {}

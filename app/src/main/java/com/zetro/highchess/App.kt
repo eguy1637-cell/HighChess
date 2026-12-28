@@ -6,9 +6,14 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import com.zetro.highchess.analysis.AnalysisController
 import com.zetro.highchess.core.Prefs
+import com.zetro.highchess.core.SoundPlayer
+import com.zetro.highchess.engine.StockfishEngine
 import com.zetro.highchess.game.GameController
 import com.zetro.highchess.game.LobbyController
+import com.zetro.highchess.game.LocalGameController
+import com.zetro.highchess.history.HistoryStore
 import com.zetro.highchess.net.AuthStore
 import com.zetro.highchess.net.LichessApi
 import com.zetro.highchess.plugins.PluginManager
@@ -30,6 +35,11 @@ class App : Application() {
     lateinit var lobby: LobbyController
     lateinit var puzzle: PuzzleController
     lateinit var watch: WatchController
+    lateinit var engine: StockfishEngine
+    lateinit var localGame: LocalGameController
+    lateinit var history: HistoryStore
+    lateinit var analysis: AnalysisController
+    lateinit var sounds: SoundPlayer
 
     val navRequest = MutableStateFlow<String?>(null)
     val currentTab = MutableStateFlow("home")
@@ -45,6 +55,11 @@ class App : Application() {
         lobby = LobbyController(api, auth, plugins, scope) { id -> game.onServerGameStart(id, true) }
         puzzle = PuzzleController(api, prefs, plugins, scope)
         watch = WatchController(api, plugins, scope)
+        engine = StockfishEngine(this)
+        history = HistoryStore(this)
+        localGame = LocalGameController(engine, prefs, plugins, history, scope)
+        analysis = AnalysisController(engine, prefs, history, plugins, scope)
+        sounds = SoundPlayer(this)
         scope.launch {
             auth.sessionExpired.collect { expired ->
                 if (expired) lobby.disconnectEvents()
@@ -53,6 +68,7 @@ class App : Application() {
         game.restoreActive()
 
         plugins.gameSnapshot = { game.currentSnapshot() }
+        plugins.localGameSnapshot = { localGame.currentSnapshot() }
         plugins.puzzleSnapshot = { puzzle.currentSnapshot() }
         plugins.watchSnapshot = { watch.currentSnapshot() }
         plugins.gamePlay = { uci -> game.playUci(uci) }
@@ -77,6 +93,11 @@ class App : Application() {
                 }
             }
         }
+        plugins.soundPlayer = { sfx ->
+            sounds.play(sfx, prefs.soundVolume.value / 100f)
+        }
+        plugins.pieceSetProvider = { prefs.pieceSet.value }
+        plugins.boardThemeProvider = { prefs.boardTheme.value }
         auth.onChanged = { lobby.onAuthChanged() }
         lobby.onAuthChanged()
         plugins.start()

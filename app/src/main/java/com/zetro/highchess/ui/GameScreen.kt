@@ -46,7 +46,7 @@ import com.zetro.highchess.App
 import com.zetro.highchess.core.ChessUtil
 import com.zetro.highchess.core.HighChessColors
 import com.zetro.highchess.core.LocalBoardPalette
-import com.zetro.highchess.core.Sound
+import com.zetro.highchess.core.Sfx
 import com.zetro.highchess.game.GameUi
 import com.zetro.highchess.game.PlayerInfo
 import kotlinx.coroutines.delay
@@ -158,7 +158,9 @@ fun GameScreen(
     }
 
     LaunchedEffect(g.moves.size) {
-        if (g.moves.isNotEmpty() && app.prefs.soundOn.value) Sound.move(context)
+        if (g.moves.isNotEmpty() && app.prefs.soundOn.value) {
+            app.sounds.play(Sfx.Move, app.prefs.soundVolume.value / 100f)
+        }
     }
 
     LaunchedEffect(g.fen) {

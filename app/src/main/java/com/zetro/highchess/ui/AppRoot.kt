@@ -116,6 +116,7 @@ fun AppRoot(app: App) {
             "play" -> overlay = "play"
             "settings", "login" -> overlay = "settings"
             "plugins" -> overlay = "plugins"
+            "local", "engine", "history", "analysis" -> overlay = req
             else -> {}
         }
     }
@@ -212,6 +213,33 @@ fun AppRoot(app: App) {
                     "plugins" -> PluginsScreen(
                         app = app,
                         onBack = { overlay = null },
+                    )
+                    "local" -> LocalGameScreen(
+                        app = app,
+                        engineMode = false,
+                        onBack = { overlay = null },
+                    )
+                    "engine" -> LocalGameScreen(
+                        app = app,
+                        engineMode = true,
+                        onBack = { overlay = null },
+                    )
+                    "history" -> HistoryScreen(
+                        app = app,
+                        onBack = { overlay = null },
+                        onAnalyze = { rec ->
+                            app.analysis.openRecord(rec)
+                            overlay = "analysis"
+                        },
+                        onPlay = { overlay = "local" },
+                    )
+                    "analysis" -> AnalysisScreen(
+                        app = app,
+                        onBack = {
+                            app.analysis.cancel()
+                            overlay = null
+                        },
+                        onPickHistory = { overlay = "history" },
                     )
                 }
             }

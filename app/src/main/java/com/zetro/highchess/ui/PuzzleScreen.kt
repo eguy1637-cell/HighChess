@@ -42,7 +42,7 @@ import com.zetro.highchess.App
 import com.zetro.highchess.core.ChessUtil
 import com.zetro.highchess.core.HighChessColors
 import com.zetro.highchess.core.LocalBoardPalette
-import com.zetro.highchess.core.Sound
+import com.zetro.highchess.core.Sfx
 
 @Composable
 fun PuzzleScreen(app: App) {
@@ -63,7 +63,9 @@ fun PuzzleScreen(app: App) {
     LaunchedEffect(ui.fen, ui.status) {
         selected = null
         legal = emptySet()
-        if (ui.status == "solved" && app.prefs.soundOn.value) Sound.move(context)
+        if (ui.status == "solved" && app.prefs.soundOn.value) {
+            app.sounds.play(Sfx.End, app.prefs.soundVolume.value / 100f)
+        }
     }
 
     val interactive = ui.status == "playing" && ui.puzzle != null
@@ -103,7 +105,7 @@ fun PuzzleScreen(app: App) {
             return
         }
         val chosen = candidates.firstOrNull { it.length >= 5 && it.endsWith("q") } ?: candidates.first()
-        if (app.prefs.soundOn.value) Sound.move(context)
+        if (app.prefs.soundOn.value) app.sounds.play(Sfx.Move, app.prefs.soundVolume.value / 100f)
         app.puzzle.tryMove(chosen)
         selected = null
         legal = emptySet()

@@ -116,7 +116,5 @@ fun HighChessTheme(overrides: Map<String, String>, content: @Composable () -> Un
         bodyMedium = TextStyle(fontSize = 14.sp, color = text),
         labelLarge = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium),
     )
-    CompositionLocalProvider(LocalBoardPalette provides boardPalette("brown", emptyMap())) {
-        MaterialTheme(colorScheme = scheme, typography = typography, content = content)
-    }
+    MaterialTheme(colorScheme = scheme, typography = typography, content = content)
 }
