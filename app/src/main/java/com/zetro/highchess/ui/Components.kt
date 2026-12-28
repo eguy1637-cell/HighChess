@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -148,7 +150,7 @@ fun ScreenHeader(title: String, onBack: (() -> Unit)? = null) {
         if (onBack != null) {
             androidx.compose.material3.IconButton(onClick = onBack) {
                 Icon(
-                    androidx.compose.material.icons.Icons.Filled.ArrowBack,
+                    Icons.Filled.ArrowBack,
                     contentDescription = "Назад",
                     tint = HighChessColors.Text,
                 )
