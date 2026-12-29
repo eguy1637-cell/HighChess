@@ -123,7 +123,6 @@ fun PuzzleScreen(app: App) {
     val difficultyPref by app.prefs.puzzleDifficulty.collectAsState()
     val streak by app.prefs.puzzleStreak.collectAsState()
     val bestStreak by app.prefs.puzzleBestStreak.collectAsState()
-    val hintsUsed by app.prefs.puzzleHintsUsed.collectAsState()
     val historyRaw by app.prefs.puzzleHistory.collectAsState()
     val palette = LocalBoardPalette.current
 
@@ -374,7 +373,7 @@ fun PuzzleScreen(app: App) {
                                         )
                                         Spacer(Modifier.width(8.dp))
                                         Text(
-                                            "Подсказок использовано: $hintsUsed",
+                                            "Подсказок в этой задаче: ${current.hintsUsed}",
                                             color = HighChessColors.Muted,
                                             fontSize = 11.sp,
                                         )

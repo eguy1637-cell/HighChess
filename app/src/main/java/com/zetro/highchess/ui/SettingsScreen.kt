@@ -288,13 +288,13 @@ fun SettingsScreen(
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     cm?.setPrimaryClip(ClipData.newPlainText("HighChess settings", app.prefs.exportConfig()))
                     Toast.makeText(context, "Настройки скопированы в буфер обмена", Toast.LENGTH_SHORT).show()
-                }, kind = PillKind.Surface)
+                }, kind = PillKind.Surface, compact = true, modifier = Modifier.weight(1f))
                 PillButton("Импорт", onClick = {
                     importError = null
                     importText = ""
                     showImport = true
-                }, kind = PillKind.Surface)
-                PillButton("Сбросить", onClick = { confirmReset = true }, kind = PillKind.Surface)
+                }, kind = PillKind.Surface, compact = true, modifier = Modifier.weight(1f))
+                PillButton("Сбросить", onClick = { confirmReset = true }, kind = PillKind.Surface, compact = true, modifier = Modifier.weight(1f))
             }
             Spacer(Modifier.height(18.dp))
 

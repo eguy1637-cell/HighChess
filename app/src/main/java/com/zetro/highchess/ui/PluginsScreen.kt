@@ -1,5 +1,8 @@
 package com.zetro.highchess.ui
 
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -43,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -255,6 +259,7 @@ private fun PluginCard(
 
 @Composable
 fun PluginsScreen(app: App, onBack: () -> Unit) {
+    val context = LocalContext.current
     val infos by app.plugins.infos.collectAsState()
     val pendingInstall by app.plugins.pending.collectAsState()
     val master by app.prefs.pluginMaster.collectAsState()
@@ -323,6 +328,28 @@ fun PluginsScreen(app: App, onBack: () -> Unit) {
                         onClick = { picker.launch(arrayOf("*/*")) },
                         kind = PillKind.Primary,
                         modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    PillButton(
+                        text = "Вставить Lua-код из буфера",
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                            when {
+                                text.isBlank() -> Toast.makeText(context, "Буфер обмена пуст", Toast.LENGTH_SHORT).show()
+                                text.length > 600_000 -> Toast.makeText(context, "Текст слишком большой", Toast.LENGTH_SHORT).show()
+                                else -> app.plugins.prepareImport(text, "clipboard_plugin")
+                            }
+                        },
+                        kind = PillKind.Surface,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Также можно скопировать текст .lua-файла и вставить его из буфера — перед установкой появится тот же предпросмотр.",
+                        color = HighChessColors.Muted,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
                     )
                 }
             }

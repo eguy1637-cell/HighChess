@@ -43,6 +43,7 @@ fun PillButton(
     kind: PillKind = PillKind.Primary,
     enabled: Boolean = true,
     icon: ImageVector? = null,
+    compact: Boolean = false,
 ) {
     val bg = when (kind) {
         PillKind.Primary -> if (enabled) HighChessColors.Primary else HighChessColors.Primary.copy(alpha = 0.4f)
@@ -63,7 +64,7 @@ fun PillButton(
         modifier = modifier.defaultMinSize(minWidth = 120.dp, minHeight = 48.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = if (compact) 8.dp else 22.dp, vertical = if (compact) 10.dp else 12.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -74,9 +75,10 @@ fun PillButton(
             Text(
                 text = text,
                 color = fg,
-                fontSize = 16.sp,
+                fontSize = if (compact) 14.sp else 16.sp,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
+                maxLines = if (compact) 1 else Int.MAX_VALUE,
             )
         }
     }
