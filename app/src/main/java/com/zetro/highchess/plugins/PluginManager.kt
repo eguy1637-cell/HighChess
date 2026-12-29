@@ -15,6 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.luaj.vm2.Globals
 import org.luaj.vm2.LuaError
+import org.luaj.vm2.LuaTable
 import org.luaj.vm2.LuaValue
 import com.zetro.highchess.analysis.CustomClassRule
 import com.zetro.highchess.analysis.MoveClass
@@ -629,12 +630,15 @@ class PluginManager(
                 if (lines.size >= 80) break
             }
             if (lines.isNotEmpty()) return lines.joinToString("\n")
-            val keys = v.keys()
-            for (k in keys) {
-                val val1 = v.get(k)
-                if (val1.isfunction()) continue
-                lines.add("${k.tojstring()}: ${val1.tojstring()}")
-                if (lines.size >= 80) break
+            val table = v as? LuaTable
+            val keys = table?.keys()
+            if (keys != null) {
+                for (k in keys) {
+                    val val1 = v.get(k)
+                    if (val1.isfunction()) continue
+                    lines.add("${k.tojstring()}: ${val1.tojstring()}")
+                    if (lines.size >= 80) break
+                }
             }
             return lines.joinToString("\n")
         }
