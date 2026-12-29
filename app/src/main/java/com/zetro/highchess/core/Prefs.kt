@@ -83,6 +83,20 @@ class Prefs(context: Context) {
     fun setFontKey(v: String) { fontKey.value = v; sp.edit().putString("font_key", v).apply() }
     fun setBoardTexture(v: String) { boardTexture.value = v; sp.edit().putString("board_texture", v).apply() }
 
+    val learnDone = MutableStateFlow(sp.getStringSet("learn_done", emptySet())?.toSet() ?: emptySet())
+    val learnLast = MutableStateFlow(sp.getString("learn_last", null))
+
+    fun markLessonDone(id: String) {
+        learnDone.value = learnDone.value + id
+        learnLast.value = id
+        sp.edit().putStringSet("learn_done", learnDone.value).putString("learn_last", id).apply()
+    }
+
+    fun setLearnLast(id: String) {
+        learnLast.value = id
+        sp.edit().putString("learn_last", id).apply()
+    }
+
     var localGameJson: String?
         get() = sp.getString("local_game", null)
         set(value) = sp.edit().putString("local_game", value).apply()
