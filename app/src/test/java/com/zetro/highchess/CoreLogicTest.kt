@@ -273,7 +273,8 @@ class CoreLogicTest {
             """{"id":"test","username":"TestUser","title":"IM","perfs":{"bullet":{"rating":2500,"games":10},"blitz":{"rating":2300},"rapid":{"rating":2400}},"patron":true,"provisional":true,"createdAt":1600000000000,"seenAt":1600000001000,"playTime":3600,"count":{"game":42,"rated":30,"win":20}}"""
         )
         val acc = parseAccount(json)
-        assertEquals("test", acc.username)
+        assertEquals("test", acc.id)
+        assertEquals("TestUser", acc.username)
         assertEquals("IM TestUser", acc.displayName)
         assertEquals(2500, acc.ratings["bullet"])
         assertEquals(2300, acc.ratings["blitz"])
