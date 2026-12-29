@@ -167,14 +167,14 @@ object LuaEngine {
         g.set("require", fn { throw LuaError("require() отключён в песочнице плагинов") })
         g.set("dofile", fn { throw LuaError("dofile() отключён в песочнице плагинов") })
         g.set("loadfile", fn { throw LuaError("loadfile() отключён в песочнице плагинов") })
+        LoadState.install(g)
+        LuaC.install(g)
     }
 
     fun create(manager: PluginManager, rt: PluginRuntime): Globals {
         val g = Globals()
         installSandboxLibraries(g)
         installGuard(rt, g)
-        LoadState.install(g)
-        LuaC.install(g)
 
         g.set("print", fn { args ->
             val parts = (1..args.narg()).map { args.arg(it).tojstring() }
