@@ -133,6 +133,10 @@ private fun PluginCard(
                 Spacer(Modifier.height(4.dp))
                 Text("Разрешения: ${info.permissions.joinToString(", ")}", color = HighChessColors.Primary, fontSize = 12.sp)
             }
+            if (info.dependencies.isNotEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text("Зависимости: ${info.dependencies.joinToString(", ")}", color = HighChessColors.Muted, fontSize = 12.sp)
+            }
             if (info.error != null) {
                 Spacer(Modifier.height(6.dp))
                 Text("Ошибка: ${info.error}", color = HighChessColors.Error, fontSize = 12.sp)
@@ -419,6 +423,9 @@ fun PluginsScreen(app: App, onBack: () -> Unit) {
                     Text(pend.description, color = HighChessColors.Text, fontSize = 13.sp, lineHeight = 18.sp)
                     Spacer(Modifier.height(8.dp))
                     Text("Минимальная версия API: ${pend.minApi}", color = HighChessColors.Muted, fontSize = 12.sp)
+                    if (pend.dependencies.isNotEmpty()) {
+                        Text("Зависимости: ${pend.dependencies.joinToString(", ")}", color = HighChessColors.Muted, fontSize = 12.sp)
+                    }
                     if (pend.minApi > 1) {
                         Text("Плагин несовместим с текущей версией API (доступна v1) и не будет запущен.", color = HighChessColors.Error, fontSize = 12.sp)
                     }

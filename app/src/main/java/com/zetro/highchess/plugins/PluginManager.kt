@@ -34,6 +34,7 @@ data class PluginMeta(
     var permissions: MutableSet<String> = mutableSetOf(),
     var minApi: Int = 1,
     var entry: String = "",
+    var dependencies: MutableSet<String> = mutableSetOf(),
 )
 
 data class PluginInfo(
@@ -51,6 +52,7 @@ data class PluginInfo(
     val minApi: Int = 1,
     val widgets: List<String> = emptyList(),
     val tabs: List<Pair<String, String>> = emptyList(),
+    val dependencies: List<String> = emptyList(),
 )
 
 /** Плагин, прочитанный из файла и ожидающий подтверждения установки. */
@@ -64,6 +66,7 @@ data class PendingPlugin(
     val minApi: Int,
     val permissions: List<String>,
     val unknownPermissions: List<String>,
+    val dependencies: List<String>,
 )
 
 class PluginRuntime(val meta: PluginMeta, val file: File) {
@@ -181,6 +184,7 @@ class PluginManager(
                     permissions = parsePermissions(o),
                     minApi = o.optInt("minApi", 1),
                     entry = o.optString("entry", ""),
+                    dependencies = parseList(o.optString("dependencies", "")).toMutableSet(),
                 )
                 runtimes[id] = PluginRuntime(meta, File(dir, o.optString("file", "$id.lua")))
             }
@@ -207,6 +211,7 @@ class PluginManager(
                 o.put("permissions", rt.meta.permissions.joinToString(","))
                 o.put("minApi", rt.meta.minApi)
                 o.put("entry", rt.meta.entry)
+                o.put("dependencies", rt.meta.dependencies.joinToString(","))
                 arr.put(o)
             }
             indexFile.writeText(arr.toString())
@@ -215,13 +220,11 @@ class PluginManager(
         }
     }
 
+    private fun parseList(raw: String): List<String> =
+        raw.split(',', ' ', ';').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+
     private fun parsePermissions(o: JSONObject): MutableSet<String> {
-        val out = mutableSetOf<String>()
-        val raw = o.optString("permissions", "")
-        for (part in raw.split(',', ' ', ';')) {
-            val p = part.trim().lowercase()
-            if (p.isNotEmpty()) out.add(p)
-        }
+        val out = parseList(o.optString("permissions", "")).toMutableSet()
         val arr = o.optJSONArray("permissions")
         if (arr != null) {
             for (k in 0 until arr.length()) {
@@ -251,6 +254,7 @@ class PluginManager(
                 minApi = rt.meta.minApi,
                 widgets = rt.widgets.keys.toList(),
                 tabs = rt.tabs.map { it.key to it.value.first },
+                dependencies = rt.meta.dependencies.toList().sorted(),
             )
         }
         val merged = linkedMapOf<String, String>()
@@ -319,6 +323,7 @@ class PluginManager(
             minApi = minApi,
             permissions = perms,
             unknownPermissions = unknown,
+            dependencies = parseList(metaValue(text, "dependencies") ?: metaValue(text, "dependency") ?: ""),
         )
     }
 
@@ -362,6 +367,7 @@ class PluginManager(
             permissions = perms,
             minApi = minApi,
             entry = metaValue(text, "entry") ?: "",
+            dependencies = parseList(metaValue(text, "dependencies") ?: metaValue(text, "dependency") ?: "").toMutableSet(),
         )
         val file = File(dir, "$id.lua")
         try {
@@ -396,6 +402,12 @@ class PluginManager(
                 if (rt.globals != null) return@execute
                 if (rt.meta.minApi > API_VERSION) {
                     rt.error = "Требуется API v${rt.meta.minApi}, доступна v$API_VERSION"
+                    publishLocked()
+                    return@execute
+                }
+                val missing = rt.meta.dependencies.filter { dep -> dep != rt.meta.id && runtimes[dep]?.meta?.enabled != true }
+                if (missing.isNotEmpty()) {
+                    rt.error = "Требуются плагины: ${missing.joinToString(", ")}"
                     publishLocked()
                     return@execute
                 }
