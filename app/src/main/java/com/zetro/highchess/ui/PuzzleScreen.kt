@@ -1,6 +1,8 @@
 package com.zetro.highchess.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +45,70 @@ import com.zetro.highchess.core.ChessUtil
 import com.zetro.highchess.core.HighChessColors
 import com.zetro.highchess.core.LocalBoardPalette
 import com.zetro.highchess.core.Sfx
+import org.json.JSONArray
+
+private val PUZZLE_DIFFICULTIES = listOf(
+    "easiest" to "Очень легко",
+    "easier" to "Легко",
+    "normal" to "Средне",
+    "harder" to "Сложно",
+    "hardest" to "Очень сложно",
+)
+
+private val PUZZLE_THEMES = listOf(
+    null to "Любая тема",
+    "fork" to "Вилка",
+    "pin" to "Связка",
+    "mate" to "Мат",
+    "endgame" to "Эндшпиль",
+    "sacrifice" to "Жертва",
+    "opening" to "Дебют",
+    "tactical" to "Тактика",
+)
+
+private val THEME_LABELS = mapOf(
+    "fork" to "вилка", "pin" to "связка", "mate" to "мат", "endgame" to "эндшпиль",
+    "sacrifice" to "жертва", "opening" to "дебют", "tactical" to "тактика",
+    "middlegame" to "миттельшпиль", "advantage" to "перевес", "crushing" to "разгром",
+    "defensiveMove" to "защита", "hangingPiece" to "висящая фигура", "promotion" to "превращение",
+    "skewer" to "сквозной удар", "discoveredAttack" to "вскрытое нападение", "xRayAttack" to "рентген",
+    "attraction" to "отвлечение", "deflection" to "отвлечение", "intermezzo" to "промежуточный ход",
+    "quietMove" to "тихий ход", "backRankMate" to "мат по последней горизонтали",
+)
+
+private fun themeLabel(t: String): String = THEME_LABELS[t] ?: t
+
+@Composable
+private fun FilterRow(
+    options: List<Pair<String?, String>>,
+    selected: String?,
+    onSelect: (String?) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for ((key, label) in options) {
+            val active = key == selected
+            Surface(
+                color = if (active) HighChessColors.Brown else HighChessColors.Surface,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.clickable { onSelect(key) },
+            ) {
+                Text(
+                    label,
+                    color = if (active) HighChessColors.Text else HighChessColors.Muted,
+                    fontSize = 12.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
+}
 
 @Composable
 fun PuzzleScreen(app: App) {
@@ -54,10 +120,18 @@ fun PuzzleScreen(app: App) {
     val pieceSet by app.prefs.pieceSet.collectAsState()
     val boardTexture by app.prefs.boardTexture.collectAsState()
     val animations by app.prefs.showAnimations.collectAsState()
+    val difficultyPref by app.prefs.puzzleDifficulty.collectAsState()
+    val streak by app.prefs.puzzleStreak.collectAsState()
+    val bestStreak by app.prefs.puzzleBestStreak.collectAsState()
+    val hintsUsed by app.prefs.puzzleHintsUsed.collectAsState()
+    val historyRaw by app.prefs.puzzleHistory.collectAsState()
     val palette = LocalBoardPalette.current
 
     var selected by remember { mutableStateOf<String?>(null) }
     var legal by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var difficulty by remember { mutableStateOf(difficultyPref) }
+    var themeFilter by remember { mutableStateOf<String?>(null) }
+    var showHistory by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         if (app.puzzle.ui.value.status == "idle") app.puzzle.loadNext(false)
@@ -128,9 +202,9 @@ fun PuzzleScreen(app: App) {
             Column(Modifier.weight(1f)) {
                 Text("Задачи", color = HighChessColors.Text, fontSize = 24.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    "Решено: $solvedCount · Ошибок: $failedCount",
+                    "Решено: $solvedCount · Ошибок: $failedCount · Серия: $streak (рекорд $bestStreak)",
                     color = HighChessColors.Muted,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                 )
             }
             IconButton(onClick = { app.puzzle.loadNext(true) }) {
@@ -139,6 +213,31 @@ fun PuzzleScreen(app: App) {
             IconButton(onClick = { app.puzzle.loadNext(false) }) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Следующая задача", tint = HighChessColors.Muted)
             }
+        }
+
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Сложность",
+            color = HighChessColors.Muted,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+        )
+        FilterRow(PUZZLE_DIFFICULTIES.map { it.first as String? to it.second }, difficulty) { key ->
+            val d = key ?: "normal"
+            difficulty = d
+            app.prefs.setPuzzleDifficulty(d)
+            app.puzzle.loadNext(false, d, themeFilter)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Тема",
+            color = HighChessColors.Muted,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+        )
+        FilterRow(PUZZLE_THEMES, themeFilter) { key ->
+            themeFilter = key
+            app.puzzle.loadNext(false, difficulty, key)
         }
 
         Column(modifier = Modifier.padding(horizontal = 10.dp)) {
@@ -214,7 +313,7 @@ fun PuzzleScreen(app: App) {
                     modifier = Modifier.fillMaxWidth(),
                     orientation = solverColor,
                     lastMove = current.lastMove,
-                    selected = selected,
+                    selected = selected ?: current.hintSquare,
                     legalTargets = legal,
                     checkSquare = checkSq,
                     showCoords = showCoords,
@@ -258,6 +357,29 @@ fun PuzzleScreen(app: App) {
                                     color = HighChessColors.Muted,
                                     fontSize = 13.sp,
                                 )
+                                Spacer(Modifier.height(8.dp))
+                                if (current.hintSquare != null) {
+                                    val hintText = app.puzzle.hintPieceName() ?: current.hintSquare.uppercase()
+                                    Text(
+                                        "Подсказка: ${hintText.replaceFirstChar { it.uppercase() }}. Сделайте ход этой фигурой.",
+                                        color = HighChessColors.Primary,
+                                        fontSize = 13.sp,
+                                    )
+                                } else {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        PillButton(
+                                            "Подсказка",
+                                            onClick = { app.puzzle.useHint() },
+                                            kind = PillKind.Surface,
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            "Подсказок использовано: $hintsUsed",
+                                            color = HighChessColors.Muted,
+                                            fontSize = 11.sp,
+                                        )
+                                    }
+                                }
                             }
                             "opponent" -> {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -294,7 +416,8 @@ fun PuzzleScreen(app: App) {
                                 Text("Решено!", color = HighChessColors.Success, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    "Задача ${p.id} пройдена. Рейтинг задачи: ${p.rating}.",
+                                    "Задача ${p.id} пройдена. Рейтинг задачи: ${p.rating}." +
+                                        if (current.hintsUsed > 0) " Подсказок: ${current.hintsUsed}." else "",
                                     color = HighChessColors.Muted,
                                     fontSize = 13.sp,
                                 )
@@ -317,8 +440,70 @@ fun PuzzleScreen(app: App) {
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(12.dp))
             }
+
+            // Локальная история решений
+            val history = remember(historyRaw) {
+                runCatching {
+                    val arr = JSONArray(historyRaw)
+                    (0 until arr.length()).mapNotNull { i ->
+                        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                        Triple(o.optString("id"), o.optBoolean("solved"), o.optString("theme"))
+                    }.reversed()
+                }.getOrElse { emptyList() }
+            }
+            Surface(
+                color = HighChessColors.Surface,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showHistory = !showHistory },
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "История решений (${history.size})",
+                            color = HighChessColors.Text,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            if (showHistory) "Скрыть" else "Показать",
+                            color = HighChessColors.Primary,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    if (showHistory) {
+                        Spacer(Modifier.height(8.dp))
+                        if (history.isEmpty()) {
+                            Text("Пока нет решённых задач.", color = HighChessColors.Muted, fontSize = 12.sp)
+                        } else {
+                            for ((id, solved, theme) in history.take(15)) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        if (solved) "✓" else "✕",
+                                        color = if (solved) HighChessColors.Success else HighChessColors.Error,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.width(20.dp),
+                                    )
+                                    Text(
+                                        "Задача $id" + if (theme.isNotBlank()) " · ${themeLabel(theme)}" else "",
+                                        color = HighChessColors.Text,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }

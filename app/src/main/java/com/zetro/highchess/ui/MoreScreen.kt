@@ -183,6 +183,19 @@ fun MoreScreen(
             }
         }
 
+        if (infos.any { it.enabled && it.tabs.isNotEmpty() }) {
+            Spacer(Modifier.height(18.dp))
+            SectionTitle("Вкладки плагинов")
+            Spacer(Modifier.height(8.dp))
+            Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                for (info in infos.filter { it.enabled }) {
+                    for ((tabId, tabTitle) in info.tabs) {
+                        MenuRow(Icons.Filled.Widgets, tabTitle, "Вкладка плагина «${info.name}»") { onOpen("plugin_tab:${info.id}:$tabId") }
+                    }
+                }
+            }
+        }
+
         Spacer(Modifier.height(18.dp))
         SectionTitle("О приложении")
         Spacer(Modifier.height(8.dp))

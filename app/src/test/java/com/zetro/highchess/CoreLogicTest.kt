@@ -1,6 +1,10 @@
 package com.zetro.highchess
 
 import com.zetro.highchess.analysis.ClassifyThresholds
+import com.zetro.highchess.analysis.CustomClassRule
+import com.zetro.highchess.data.PuzzleData
+import com.zetro.highchess.data.parseAccount
+import org.json.JSONObject
 import com.zetro.highchess.analysis.MoveClass
 import com.zetro.highchess.analysis.MoveClassifier
 import com.zetro.highchess.analysis.OpeningBook
@@ -225,5 +229,72 @@ class CoreLogicTest {
         val afterE4 = ChessUtil.applyMove(start, "e2e4")!!
         assertEquals(1, ChessUtil.minAttackerValue(afterE4, "d5", "white"))
         assertEquals(1, ChessUtil.minAttackerValue(afterE4, "d5", "white"))
+    }
+
+    @Test
+    fun customClassifierRuleWinsOverBuiltinAndReportsMatch() {
+        val rule = CustomClassRule(
+            id = "my_blunder",
+            label = "Зевок по-своему",
+            result = MoveClass.BLUNDER,
+        ) { _, _, _, _, _, _, cpLoss -> (cpLoss ?: 0) >= 100 }
+        var matched: CustomClassRule? = null
+        val result = MoveClassifier.classify(
+            ply = 1, uci = "e2e4", san = "e4", fenBefore = start,
+            fenAfter = ChessUtil.applyMove(start, "e2e4")!!,
+            linesBefore = listOf(line(cp = 0)),
+            linesAfter = listOf(line(cp = -400)),
+            whiteBefore = 0, whiteAfter = -400,
+            customRules = listOf(rule),
+            onRuleMatch = { matched = it },
+        )
+        assertEquals(MoveClass.BLUNDER, result)
+        assertEquals("my_blunder", matched?.id)
+        assertEquals("Зевок по-своему", matched?.label)
+    }
+
+    @Test
+    fun fallingCustomRuleIsIgnored() {
+        val bad = CustomClassRule(id = "broken", label = "Сломанное", result = MoveClass.BRILLIANT) { _, _, _, _, _, _, _ ->
+            throw IllegalStateException("boom")
+        }
+        val result = MoveClassifier.classify(
+            ply = 1, uci = "e2e4", san = "e4", fenBefore = start,
+            fenAfter = ChessUtil.applyMove(start, "e2e4")!!,
+            linesBefore = listOf(line(cp = 0, pv = listOf("e2e4"))),
+            linesAfter = listOf(line(cp = 0, pv = listOf("e2e4"))),
+            whiteBefore = 0, whiteAfter = 0,
+            customRules = listOf(bad),
+        )
+        assertEquals(MoveClass.BEST, result)
+    }
+
+    @Test
+    fun accountParsingReadsNamesRatingsAndFlags() {
+        val json = JSONObject(
+            """{"id":"test","username":"TestUser","title":"IM","perfs":{"bullet":{"rating":2500,"games":10},"blitz":{"rating":2300},"rapid":{"rating":2400}},"patron":true,"provisional":true,"createdAt":1600000000000,"seenAt":1600000001000,"playTime":3600,"count":{"game":42,"rated":30,"win":20}}"""
+        )
+        val acc = parseAccount(json)
+        assertEquals("test", acc.username)
+        assertEquals("IM TestUser", acc.displayName)
+        assertEquals(2500, acc.ratings["bullet"])
+        assertEquals(2300, acc.ratings["blitz"])
+        assertEquals(2400, acc.ratings["rapid"])
+        assertEquals(42, acc.gamesCount)
+        assertEquals(60L, acc.playTimeMinutes)
+    }
+
+    @Test
+    fun puzzleParsingReadsSolutionThemesAndPlayers() {
+        val json = JSONObject(
+            """{"game":{"id":"g","players":[{"color":"white","name":"A","rating":1500},{"color":"black","name":"B","rating":1600}]},"puzzle":{"id":"abcd1","rating":1200,"plays":500,"fen":"r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 4 4","lastMove":"g8f6","solution":["f3f7","e8f7","c4f7"],"themes":["mateIn1","fork"]}}"""
+        )
+        val p = PuzzleData.parse(json)
+        assertEquals("abcd1", p.id)
+        assertEquals(1200, p.rating)
+        assertEquals(listOf("f3f7", "e8f7", "c4f7"), p.solution)
+        assertEquals(listOf("mateIn1", "fork"), p.themes)
+        assertEquals("A", p.whiteName)
+        assertEquals("B", p.blackName)
     }
 }

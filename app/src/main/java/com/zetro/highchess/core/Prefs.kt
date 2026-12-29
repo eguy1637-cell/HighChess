@@ -2,6 +2,7 @@ package com.zetro.highchess.core
 
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONObject
 
 class Prefs(context: Context) {
     private val appContext = context.applicationContext
@@ -71,6 +72,12 @@ class Prefs(context: Context) {
     val analysisInacc = MutableStateFlow(sp.getInt("analysis_inacc", 50))
     val analysisMistake = MutableStateFlow(sp.getInt("analysis_mistake", 100))
     val analysisBlunder = MutableStateFlow(sp.getInt("analysis_blunder", 250))
+    val analysisStyle = MutableStateFlow(sp.getString("analysis_style", "balanced") ?: "balanced")
+    val puzzleDifficulty = MutableStateFlow(sp.getString("puzzle_difficulty", "normal") ?: "normal")
+    val puzzleHintsUsed = MutableStateFlow(sp.getInt("puzzle_hints", 0))
+    val puzzleBestStreak = MutableStateFlow(sp.getInt("puzzle_best_streak", 0))
+    val puzzleStreak = MutableStateFlow(sp.getInt("puzzle_streak", 0))
+    val puzzleHistory = MutableStateFlow(sp.getString("puzzle_history", "[]") ?: "[]")
 
     val soundVolume = MutableStateFlow(sp.getInt("sound_volume", 75))
     val pieceSet = MutableStateFlow(sp.getString("piece_set", "classic") ?: "classic")
@@ -144,6 +151,55 @@ class Prefs(context: Context) {
         sp.edit().putBoolean("plugins_master", v).apply()
     }
 
+    fun setPuzzleDifficulty(v: String) {
+        puzzleDifficulty.value = v
+        sp.edit().putString("puzzle_difficulty", v).apply()
+    }
+
+    fun incPuzzleHint() {
+        val v = puzzleHintsUsed.value + 1
+        puzzleHintsUsed.value = v
+        sp.edit().putInt("puzzle_hints", v).apply()
+    }
+
+    /** Записывает результат задачи в локальную историю (до 100 последних). */
+    fun recordPuzzleResult(id: String, solved: Boolean, theme: String?) {
+        val arr = runCatching { org.json.JSONArray(puzzleHistory.value) }.getOrElse { org.json.JSONArray() }
+        val o = JSONObject()
+        o.put("id", id)
+        o.put("solved", solved)
+        o.put("theme", theme ?: "")
+        o.put("ts", System.currentTimeMillis())
+        arr.put(o)
+        val trimmed = org.json.JSONArray()
+        val start = maxOf(0, arr.length() - 100)
+        for (i in start until arr.length()) trimmed.put(arr.get(i))
+        puzzleHistory.value = trimmed.toString()
+        sp.edit().putString("puzzle_history", trimmed.toString()).apply()
+        if (solved) {
+            val st = puzzleStreak.value + 1
+            puzzleStreak.value = st
+            sp.edit().putInt("puzzle_streak", st).apply()
+            if (st > puzzleBestStreak.value) {
+                puzzleBestStreak.value = st
+                sp.edit().putInt("puzzle_best_streak", st).apply()
+            }
+        } else {
+            puzzleStreak.value = 0
+            sp.edit().putInt("puzzle_streak", 0).apply()
+        }
+    }
+
+    fun setAnalysisStyle(style: String) {
+        analysisStyle.value = style
+        sp.edit().putString("analysis_style", style).apply()
+        when (style) {
+            "friendly" -> setAnalysisThresholds(75, 175, 400)
+            "strict" -> setAnalysisThresholds(25, 60, 150)
+            else -> setAnalysisThresholds(50, 100, 250)
+        }
+    }
+
     fun incPuzzleSolved() {
         val v = puzzleSolved.value + 1
         puzzleSolved.value = v
@@ -154,6 +210,123 @@ class Prefs(context: Context) {
         val v = puzzleFailed.value + 1
         puzzleFailed.value = v
         sp.edit().putInt("puzzle_failed", v).apply()
+    }
+
+    /** Экспорт настроек (без токенов и личных данных) в JSON. */
+    fun exportConfig(): String {
+        val o = JSONObject()
+        o.put("version", 1)
+        o.put("sound", soundOn.value)
+        o.put("sound_volume", soundVolume.value)
+        o.put("board_theme", boardTheme.value)
+        o.put("board_texture", boardTexture.value)
+        o.put("piece_set", pieceSet.value)
+        o.put("coords", showCoords.value)
+        o.put("animations", showAnimations.value)
+        o.put("theme_mode", themeMode.value)
+        o.put("font_key", fontKey.value)
+        o.put("rated_default", ratedDefault.value)
+        o.put("plugin_master", pluginMaster.value)
+        o.put("engine_skill", engineSkill.value)
+        o.put("engine_depth", engineDepth.value)
+        o.put("engine_movetime", engineMovetimeMs.value)
+        o.put("engine_threads", engineThreads.value)
+        o.put("engine_hash", engineHash.value)
+        o.put("analysis_depth", analysisDepth.value)
+        o.put("analysis_multipv", analysisMultiPv.value)
+        o.put("analysis_inacc", analysisInacc.value)
+        o.put("analysis_mistake", analysisMistake.value)
+        o.put("analysis_blunder", analysisBlunder.value)
+        o.put("analysis_style", analysisStyle.value)
+        o.put("puzzle_difficulty", puzzleDifficulty.value)
+        return o.toString(2)
+    }
+
+    /** Импорт настроек из JSON; неизвестные ключи игнорируются. */
+    fun importConfig(text: String): Boolean {
+        return try {
+            val o = JSONObject(text)
+            if (o.has("sound")) setSound(o.optBoolean("sound", soundOn.value))
+            if (o.has("sound_volume")) setSoundVolume(o.optInt("sound_volume", soundVolume.value))
+            if (o.has("board_theme")) {
+                val v = o.optString("board_theme", boardTheme.value)
+                if (v in setOf("brown", "green", "blue", "gray", "walnut", "olive")) setBoardTheme(v)
+            }
+            if (o.has("board_texture")) {
+                val v = o.optString("board_texture", boardTexture.value)
+                if (v in setOf("none", "wood", "fabric")) setBoardTexture(v)
+            }
+            if (o.has("piece_set")) {
+                val v = o.optString("piece_set", pieceSet.value)
+                if (v in setOf("classic", "outline", "solid", "neon")) setPieceSet(v)
+            }
+            if (o.has("coords")) setShowCoords(o.optBoolean("coords", showCoords.value))
+            if (o.has("animations")) setAnimations(o.optBoolean("animations", showAnimations.value))
+            if (o.has("theme_mode")) {
+                val v = o.optString("theme_mode", themeMode.value)
+                if (v in setOf("dark", "light", "system", "amoled")) setThemeMode(v)
+            }
+            if (o.has("font_key")) {
+                val v = o.optString("font_key", fontKey.value)
+                if (v in setOf("sans", "serif", "mono", "cursive")) setFontKey(v)
+            }
+            if (o.has("rated_default")) setRatedDefault(o.optBoolean("rated_default", ratedDefault.value))
+            if (o.has("plugin_master")) setPluginMaster(o.optBoolean("plugin_master", pluginMaster.value))
+            if (o.has("engine_skill")) setEngineSkill(o.optInt("engine_skill", engineSkill.value))
+            if (o.has("engine_depth")) setEngineDepth(o.optInt("engine_depth", engineDepth.value))
+            if (o.has("engine_movetime")) setEngineMovetime(o.optInt("engine_movetime", engineMovetimeMs.value))
+            if (o.has("engine_threads")) setEngineThreads(o.optInt("engine_threads", engineThreads.value))
+            if (o.has("engine_hash")) setEngineHash(o.optInt("engine_hash", engineHash.value))
+            if (o.has("analysis_depth")) setAnalysisDepth(o.optInt("analysis_depth", analysisDepth.value))
+            if (o.has("analysis_multipv")) setAnalysisMultiPv(o.optInt("analysis_multipv", analysisMultiPv.value))
+            if (o.has("analysis_inacc") || o.has("analysis_mistake") || o.has("analysis_blunder")) {
+                setAnalysisThresholds(
+                    o.optInt("analysis_inacc", analysisInacc.value),
+                    o.optInt("analysis_mistake", analysisMistake.value),
+                    o.optInt("analysis_blunder", analysisBlunder.value),
+                )
+            }
+            if (o.has("analysis_style")) {
+                val v = o.optString("analysis_style", analysisStyle.value)
+                if (v in setOf("friendly", "balanced", "strict")) {
+                    analysisStyle.value = v
+                    sp.edit().putString("analysis_style", v).apply()
+                }
+            }
+            if (o.has("puzzle_difficulty")) {
+                val v = o.optString("puzzle_difficulty", puzzleDifficulty.value)
+                if (v in setOf("easiest", "easier", "normal", "harder", "hardest")) setPuzzleDifficulty(v)
+            }
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Сброс всех настроек к значениям по умолчанию (аккаунт и партии не затрагиваются). */
+    fun resetAllSettings() {
+        setSound(true)
+        setSoundVolume(75)
+        setBoardTheme("brown")
+        setBoardTexture("none")
+        setPieceSet("classic")
+        setShowCoords(true)
+        setAnimations(true)
+        setThemeMode("dark")
+        setFontKey("sans")
+        setRatedDefault(true)
+        setPluginMaster(true)
+        setEngineSkill(5)
+        setEngineDepth(14)
+        setEngineMovetime(0)
+        setEngineThreads(1)
+        setEngineHash(32)
+        setAnalysisDepth(14)
+        setAnalysisMultiPv(3)
+        setAnalysisStyle("balanced")
+        setPuzzleDifficulty("normal")
+        sp.edit().remove("analysis_style").apply()
+        analysisStyle.value = "balanced"
     }
 
     companion object {

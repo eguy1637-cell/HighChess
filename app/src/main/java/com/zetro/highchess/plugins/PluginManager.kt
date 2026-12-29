@@ -48,6 +48,21 @@ data class PluginInfo(
     val order: Int,
     val permissions: List<String> = emptyList(),
     val minApi: Int = 1,
+    val widgets: List<String> = emptyList(),
+    val tabs: List<Pair<String, String>> = emptyList(),
+)
+
+/** Плагин, прочитанный из файла и ожидающий подтверждения установки. */
+data class PendingPlugin(
+    val text: String,
+    val displayName: String,
+    val name: String,
+    val version: String,
+    val author: String,
+    val description: String,
+    val minApi: Int,
+    val permissions: List<String>,
+    val unknownPermissions: List<String>,
 )
 
 class PluginRuntime(val meta: PluginMeta, val file: File) {
@@ -59,6 +74,8 @@ class PluginRuntime(val meta: PluginMeta, val file: File) {
     val logs = ArrayDeque<String>()
     val theme = linkedMapOf<String, String>()
     val ruleIds = mutableSetOf<String>()
+    val widgets = linkedMapOf<String, LuaValue>()
+    val tabs = linkedMapOf<String, Pair<String, LuaValue>>()
 
     // Лимиты выполнения: выставляются на время вызова кода плагина.
     @Volatile var guardStart: Long = 0L
@@ -73,6 +90,8 @@ class PluginRuntime(val meta: PluginMeta, val file: File) {
         menuItems.clear()
         theme.clear()
         ruleIds.clear()
+        widgets.clear()
+        tabs.clear()
     }
 }
 
@@ -90,6 +109,7 @@ class PluginManager(
 
     val infos = MutableStateFlow<List<PluginInfo>>(emptyList())
     val themeOverrides = MutableStateFlow<Map<String, String>>(emptyMap())
+    val pending = MutableStateFlow<PendingPlugin?>(null)
 
     var onToast: ((String) -> Unit)? = null
     var onOpenUrl: ((String) -> Unit)? = null
@@ -225,6 +245,8 @@ class PluginManager(
                 order = rt.meta.order,
                 permissions = rt.meta.permissions.toList().sorted(),
                 minApi = rt.meta.minApi,
+                widgets = rt.widgets.keys.toList(),
+                tabs = rt.tabs.map { it.key to it.value.first },
             )
         }
         val merged = linkedMapOf<String, String>()
@@ -271,8 +293,39 @@ class PluginManager(
                 return@launch
             }
             val display = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "plugin"
-            importText(text, display)
+            prepareImport(text, display)
         }
+    }
+
+    /** Разбирает метаданные плагина и показывает предпросмотр установки (разрешения, версия API). */
+    fun prepareImport(text: String, displayName: String) {
+        val requestedPerms = (metaValue(text, "permissions") ?: metaValue(text, "permission") ?: "")
+            .split(',', ' ', ';').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val unknown = requestedPerms.filter { it !in DANGEROUS_PERMISSIONS }
+        val perms = requestedPerms.filter { it in DANGEROUS_PERMISSIONS }.distinct().sorted()
+        val minApi = metaValue(text, "minApi")?.let { Regex("\\d+").find(it)?.value?.toIntOrNull() } ?: 1
+        val display = displayName.replace('_', ' ').replace('-', ' ').trim().ifBlank { "plugin" }
+        pending.value = PendingPlugin(
+            text = text,
+            displayName = displayName,
+            name = metaValue(text, "name") ?: display,
+            version = metaValue(text, "version") ?: "1.0",
+            author = metaValue(text, "author") ?: "—",
+            description = metaValue(text, "description") ?: "Lua-плагин",
+            minApi = minApi,
+            permissions = perms,
+            unknownPermissions = unknown,
+        )
+    }
+
+    fun cancelPendingImport() {
+        pending.value = null
+    }
+
+    fun confirmPendingImport() {
+        val p = pending.value ?: return
+        pending.value = null
+        importText(p.text, p.displayName)
     }
 
     private fun metaValue(text: String, key: String): String? {
@@ -523,6 +576,69 @@ class PluginManager(
             rt.menuItems[label] = fn
             publishLocked()
         }
+    }
+
+    fun registerWidget(rt: PluginRuntime, title: String, fn: LuaValue) {
+        synchronized(this) {
+            rt.widgets[title] = fn
+            publishLocked()
+        }
+    }
+
+    fun registerTab(rt: PluginRuntime, id: String, title: String, fn: LuaValue) {
+        synchronized(this) {
+            rt.tabs[id] = title to fn
+            publishLocked()
+        }
+    }
+
+    /** Вычисляет текстовое содержимое виджета или вкладки плагина (блокирующе, вызывать вне UI-потока). */
+    fun evalText(pluginId: String, kind: String, key: String, timeoutMs: Long = 1200L): String {
+        val rt: PluginRuntime
+        val fn: LuaValue
+        synchronized(this) {
+            rt = runtimes[pluginId] ?: return ""
+            if (!rt.meta.enabled || !prefs.pluginMaster.value || rt.globals == null) return ""
+            fn = when (kind) {
+                "tab" -> rt.tabs[key]?.second
+                else -> rt.widgets[key]
+            } ?: return ""
+        }
+        if (!rt.meta.enabled) return ""
+        return try {
+            val fut = executor.submit<String> {
+                if (!rt.meta.enabled) return@submit ""
+                var result: LuaValue = LuaValue.NIL
+                guarded(rt, timeoutMs) { result = fn.call() }
+                stringifyLua(result).take(6000)
+            }
+            fut.get(timeoutMs + 400, TimeUnit.MILLISECONDS)
+        } catch (t: Throwable) {
+            ""
+        }
+    }
+
+    private fun stringifyLua(v: LuaValue): String {
+        if (v.isnil()) return ""
+        if (v.istable()) {
+            val lines = mutableListOf<String>()
+            var i = 1
+            while (!v.get(i).isnil()) {
+                lines.add(v.get(i).tojstring())
+                i++
+                if (lines.size >= 80) break
+            }
+            if (lines.isNotEmpty()) return lines.joinToString("\n")
+            val keys = v.keys()
+            for (k in keys) {
+                val val1 = v.get(k)
+                if (val1.isfunction()) continue
+                lines.add("${k.tojstring()}: ${val1.tojstring()}")
+                if (lines.size >= 80) break
+            }
+            return lines.joinToString("\n")
+        }
+        return v.tojstring()
     }
 
     fun dispatch(event: String, data: Any?) {

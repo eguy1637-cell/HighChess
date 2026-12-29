@@ -241,6 +241,18 @@ fun AppRoot(app: App) {
                         },
                         onPickHistory = { overlay = "history" },
                     )
+                    else -> if (ov.startsWith("plugin_tab:")) {
+                        val rest = ov.removePrefix("plugin_tab:")
+                        val i = rest.indexOf(':')
+                        if (i > 0) {
+                            PluginTabScreen(
+                                app = app,
+                                pluginId = rest.substring(0, i),
+                                tabId = rest.substring(i + 1),
+                                onBack = { overlay = null },
+                            )
+                        }
+                    }
                 }
             }
         }

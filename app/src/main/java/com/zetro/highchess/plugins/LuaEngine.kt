@@ -264,6 +264,19 @@ object LuaEngine {
             },
             "pieceSet" to fn { LuaValue.valueOf(manager.pieceSetProvider()) },
             "boardTheme" to fn { LuaValue.valueOf(manager.boardThemeProvider()) },
+            "addWidget" to fn { args ->
+                val title = args.optjstring(1, "Виджет")
+                val f = args.arg(2)
+                if (f.isfunction()) manager.registerWidget(rt, title, f)
+                LuaValue.TRUE
+            },
+            "addTab" to fn { args ->
+                val id = args.checkjstring(1).lowercase().replace(Regex("[^a-z0-9_]+"), "_").take(32)
+                val title = args.optjstring(2, id)
+                val f = args.arg(3)
+                if (id.isNotBlank() && f.isfunction()) manager.registerTab(rt, id, title, f)
+                LuaValue.TRUE
+            },
         )
         g.set("ui", uiTbl)
 

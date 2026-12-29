@@ -35,9 +35,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -243,10 +248,23 @@ fun SettingsScreen(
     val analysisInacc by app.prefs.analysisInacc.collectAsState()
     val analysisMistake by app.prefs.analysisMistake.collectAsState()
     val analysisBlunder by app.prefs.analysisBlunder.collectAsState()
+    val analysisStyle by app.prefs.analysisStyle.collectAsState()
 
     var token by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var showImport by remember { mutableStateOf(false) }
+    var importText by remember { mutableStateOf("") }
+    var importError by remember { mutableStateOf<String?>(null) }
+    var confirmReset by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+
+    fun matches(vararg keys: String): Boolean {
+        val q = query.trim()
+        if (q.isEmpty()) return true
+        return keys.any { it.contains(q, ignoreCase = true) }
+    }
 
     Column(
         modifier = Modifier
@@ -255,7 +273,30 @@ fun SettingsScreen(
     ) {
         ScreenHeader("Настройки", onBack = onBack)
         Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Поиск настроек", color = HighChessColors.Muted) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                PillButton("Экспорт", onClick = {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("HighChess settings", app.prefs.exportConfig()))
+                    Toast.makeText(context, "Настройки скопированы в буфер обмена", Toast.LENGTH_SHORT).show()
+                }, kind = PillKind.Surface)
+                PillButton("Импорт", onClick = {
+                    importError = null
+                    importText = ""
+                    showImport = true
+                }, kind = PillKind.Surface)
+                PillButton("Сбросить", onClick = { confirmReset = true }, kind = PillKind.Surface)
+            }
+            Spacer(Modifier.height(18.dp))
 
+            if (matches("Аккаунт", "войти", "выйти", "токен", "профиль", "oauth")) {
             SectionTitle("Аккаунт")
             Spacer(Modifier.height(8.dp))
             Surface(
@@ -358,7 +399,9 @@ fun SettingsScreen(
                 }
             }
 
+            }
             Spacer(Modifier.height(20.dp))
+            if (matches("Внешний вид", "тема", "шрифт", "оформление", "amoled", "светлая", "тёмная")) {
             SettingsCard("Внешний вид") {
                 Text("Тема оформления", color = HighChessColors.Text, fontSize = 15.sp)
                 Spacer(Modifier.height(6.dp))
@@ -368,7 +411,9 @@ fun SettingsScreen(
                 Spacer(Modifier.height(6.dp))
                 ChoiceChips(FONT_KEYS, fontKey) { app.prefs.setFontKey(it) }
             }
+            }
 
+            if (matches("Тема доски", "доска", "текстура", "клетки")) {
             SettingsCard("Тема доски") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -392,11 +437,15 @@ fun SettingsScreen(
                 Spacer(Modifier.height(6.dp))
                 ChoiceChips(BOARD_TEXTURES, boardTexture) { app.prefs.setBoardTexture(it) }
             }
+            }
 
+            if (matches("Набор фигур", "фигуры", "pieces")) {
             SettingsCard("Набор фигур") {
                 ChoiceChips(PIECE_SETS, pieceSet) { app.prefs.setPieceSet(it) }
             }
+            }
 
+            if (matches("Звук и анимации", "звук", "громкость", "анимации")) {
             SettingsCard("Звук и анимации") {
                 ToggleRow(
                     title = "Звук ходов",
@@ -418,7 +467,9 @@ fun SettingsScreen(
                     onChange = { app.prefs.setAnimations(it) },
                 )
             }
+            }
 
+            if (matches("Stockfish", "движок", "глубина", "потоки", "хэш", "skill")) {
             SettingsCard("Stockfish") {
                 SliderRow(
                     title = "Уровень сложности (Skill Level)",
@@ -461,8 +512,10 @@ fun SettingsScreen(
                     fontSize = 12.sp,
                 )
             }
+            }
 
             Spacer(Modifier.height(20.dp))
+            if (matches("Анализ партий", "анализ", "порог", "стиль", "multipv")) {
             SettingsCard("Анализ партий") {
                 SliderRow(
                     title = "Глубина анализа",
@@ -499,9 +552,18 @@ fun SettingsScreen(
                     valueLabel = "$analysisBlunder",
                     onChange = { app.prefs.setAnalysisThresholds(analysisInacc, analysisMistake.coerceAtMost(it - 10), it) },
                 )
+                Spacer(Modifier.height(8.dp))
+                Text("Стиль классификации", color = HighChessColors.Text, fontSize = 15.sp)
+                Spacer(Modifier.height(6.dp))
+                ChoiceChips(
+                    listOf("friendly" to "Мягкий", "balanced" to "Сбалансированный", "strict" to "Строгий"),
+                    analysisStyle,
+                ) { app.prefs.setAnalysisStyle(it) }
+            }
             }
 
             Spacer(Modifier.height(20.dp))
+            if (matches("Игра", "координаты", "рейтинг")) {
             SectionTitle("Игра")
             Spacer(Modifier.height(8.dp))
             Surface(
@@ -524,8 +586,10 @@ fun SettingsScreen(
                     )
                 }
             }
+            }
 
             Spacer(Modifier.height(20.dp))
+            if (matches("О приложении", "версия", "лицензия", "автор")) {
             SectionTitle("О приложении")
             Spacer(Modifier.height(8.dp))
             Surface(
@@ -548,8 +612,82 @@ fun SettingsScreen(
                     )
                 }
             }
+            }
+            if (query.isNotBlank() && !matches("Аккаунт", "Внешний вид", "Тема доски", "Набор фигур", "Звук и анимации", "Stockfish", "Анализ партий", "Игра", "О приложении", "тема", "шрифт", "доска", "фигуры", "звук", "движок", "анализ", "игра")) {
+                Text("Ничего не найдено", color = HighChessColors.Muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 12.dp))
+            }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showImport) {
+        AlertDialog(
+            onDismissRequest = { showImport = false },
+            containerColor = HighChessColors.Surface,
+            titleContentColor = HighChessColors.Text,
+            textContentColor = HighChessColors.Muted,
+            title = { Text("Импорт настроек") },
+            text = {
+                Column {
+                    Text("Вставьте JSON, скопированный при экспорте.", fontSize = 13.sp)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = importText,
+                        onValueChange = { importText = it; importError = null },
+                        placeholder = { Text("{\"version\": 1, ...}") },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 5,
+                    )
+                    if (importError != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(importError ?: "", color = HighChessColors.Error, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (app.prefs.importConfig(importText)) {
+                        showImport = false
+                        Toast.makeText(context, "Настройки применены", Toast.LENGTH_SHORT).show()
+                    } else {
+                        importError = "Некорректный JSON — настройки не изменены"
+                    }
+                }) {
+                    Text("Применить", color = HighChessColors.Primary, fontWeight = FontWeight.Medium)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImport = false }) {
+                    Text("Отмена", color = HighChessColors.Muted)
+                }
+            },
+        )
+    }
+
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            containerColor = HighChessColors.Surface,
+            titleContentColor = HighChessColors.Text,
+            textContentColor = HighChessColors.Muted,
+            title = { Text("Сбросить настройки?") },
+            text = { Text("Все настройки вернутся к значениям по умолчанию. Аккаунт, партии, плагины и прогресс обучения сохранятся.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReset = false
+                    app.prefs.resetAllSettings()
+                    query = ""
+                    Toast.makeText(context, "Настройки сброшены", Toast.LENGTH_SHORT).show()
+                }) {
+                    Text("Сбросить", color = HighChessColors.Error, fontWeight = FontWeight.Medium)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) {
+                    Text("Отмена", color = HighChessColors.Muted)
+                }
+            },
+        )
     }
 
     if (confirmLogout) {

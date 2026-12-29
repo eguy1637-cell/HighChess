@@ -252,6 +252,7 @@ private fun PluginCard(
 @Composable
 fun PluginsScreen(app: App, onBack: () -> Unit) {
     val infos by app.plugins.infos.collectAsState()
+    val pendingInstall by app.plugins.pending.collectAsState()
     val master by app.prefs.pluginMaster.collectAsState()
     var expandedId by remember { mutableStateOf<String?>(null) }
     var logs by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -400,6 +401,51 @@ fun PluginsScreen(app: App, onBack: () -> Unit) {
             }
             Spacer(Modifier.height(20.dp))
         }
+    }
+
+    val pend = pendingInstall
+    if (pend != null) {
+        AlertDialog(
+            onDismissRequest = { app.plugins.cancelPendingImport() },
+            containerColor = HighChessColors.Surface,
+            titleContentColor = HighChessColors.Text,
+            textContentColor = HighChessColors.Muted,
+            title = { Text("Установить плагин?") },
+            text = {
+                Column {
+                    Text(pend.name, color = HighChessColors.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Версия ${pend.version} · автор: ${pend.author}", color = HighChessColors.Muted, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text(pend.description, color = HighChessColors.Text, fontSize = 13.sp, lineHeight = 18.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Минимальная версия API: ${pend.minApi}", color = HighChessColors.Muted, fontSize = 12.sp)
+                    if (pend.minApi > 1) {
+                        Text("Плагин несовместим с текущей версией API (доступна v1) и не будет запущен.", color = HighChessColors.Error, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    if (pend.permissions.isEmpty()) {
+                        Text("Запрашиваемые разрешения: нет (безопасный режим)", color = HighChessColors.Success, fontSize = 12.sp)
+                    } else {
+                        Text("Запрашиваемые разрешения: ${pend.permissions.joinToString(", ")}", color = HighChessColors.Primary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text("Плагин сможет использовать только перечисленные возможности; опасные вызовы без разрешения отклоняются.", color = HighChessColors.Muted, fontSize = 11.sp, lineHeight = 15.sp)
+                    }
+                    if (pend.unknownPermissions.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("Неизвестные разрешения будут проигнорированы: ${pend.unknownPermissions.joinToString(", ")}", color = HighChessColors.Muted, fontSize = 11.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { app.plugins.confirmPendingImport() }) {
+                    Text("Установить", color = HighChessColors.Primary, fontWeight = FontWeight.Medium)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { app.plugins.cancelPendingImport() }) {
+                    Text("Отмена", color = HighChessColors.Muted)
+                }
+            },
+        )
     }
 
     val del = deleteId

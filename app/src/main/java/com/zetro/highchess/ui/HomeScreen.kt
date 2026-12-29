@@ -63,6 +63,8 @@ fun HomeScreen(
     val busy by app.auth.busy.collectAsState()
     val seeking by app.lobby.seeking.collectAsState()
     val seekingLabel by app.lobby.seekingLabel.collectAsState()
+    val pluginInfos by app.plugins.infos.collectAsState()
+    val pluginMaster by app.prefs.pluginMaster.collectAsState()
     val scroll = rememberScrollState()
 
     Column(
@@ -200,6 +202,19 @@ fun HomeScreen(
                         Text("Нажмите, чтобы открыть экран поиска", color = HighChessColors.Muted, fontSize = 12.sp)
                     }
                 }
+            }
+        }
+
+        val widgets = if (pluginMaster) {
+            pluginInfos.filter { it.enabled }.flatMap { info -> info.widgets.map { Triple(info.id, info.name, it) } }
+        } else emptyList()
+        if (widgets.isNotEmpty()) {
+            Spacer(Modifier.height(20.dp))
+            SectionTitle("Виджеты плагинов")
+            Spacer(Modifier.height(8.dp))
+            for ((pid, pname, title) in widgets) {
+                PluginWidgetCard(app, pid, pname, title)
+                Spacer(Modifier.height(10.dp))
             }
         }
 

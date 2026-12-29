@@ -24,6 +24,10 @@ data class PuzzleUi(
     val error: String? = null,
     val daily: Boolean = false,
     val tries: Int = 0,
+    val difficulty: String = "normal",
+    val theme: String? = null,
+    val hintSquare: String? = null,
+    val hintsUsed: Int = 0,
 )
 
 class PuzzleController(
@@ -35,13 +39,24 @@ class PuzzleController(
     val ui = MutableStateFlow(PuzzleUi())
     private var gen = 0
 
-    fun loadNext(daily: Boolean = false) {
+    fun loadNext(daily: Boolean = false, difficulty: String = prefs.puzzleDifficulty.value, theme: String? = null) {
         gen++
         val myGen = gen
-        ui.value = PuzzleUi(loading = true, daily = daily)
+        val cleanDifficulty = difficulty.takeIf { it in setOf("easiest", "easier", "normal", "harder", "hardest") } ?: "normal"
+        val cleanTheme = theme?.trim()?.takeIf { it.isNotEmpty() }
+        ui.value = PuzzleUi(loading = true, daily = daily, difficulty = cleanDifficulty, theme = cleanTheme)
         scope.launch {
+            val path = if (daily) {
+                "/api/puzzle/daily"
+            } else {
+                val q = buildString {
+                    append("/api/puzzle/next?difficulty=").append(cleanDifficulty)
+                    if (cleanTheme != null) append("&theme=").append(java.net.URLEncoder.encode(cleanTheme, "UTF-8"))
+                }
+                q
+            }
             val res = withContext(Dispatchers.IO) {
-                api.call("GET", if (daily) "/api/puzzle/daily" else "/api/puzzle/next?difficulty=normal")
+                api.call("GET", path)
             }
             if (myGen != gen) return@launch
             if (!res.ok) {
@@ -61,6 +76,8 @@ class PuzzleController(
                     status = "playing",
                     oriented = orient,
                     daily = daily,
+                    difficulty = cleanDifficulty,
+                    theme = cleanTheme,
                 )
                 ui.value = state
                 plugins.dispatch("puzzle.start", snapshot(state))
@@ -79,9 +96,42 @@ class PuzzleController(
             solutionIndex = 0,
             lastMove = p.lastMove.takeIf { it.isNotBlank() },
             status = "playing",
+            tries = 0,
+            hintSquare = null,
+            hintsUsed = 0,
         )
         ui.value = reset
         plugins.dispatch("puzzle.start", snapshot(reset))
+    }
+
+    /** Подсказка: подсвечивает фигуру, которой нужно сделать следующий ход решения. */
+    fun useHint(): String? {
+        val cur = ui.value
+        val p = cur.puzzle ?: return null
+        if (cur.status != "playing") return null
+        val expected = p.solution.getOrNull(cur.solutionIndex) ?: return null
+        val from = expected.take(2).lowercase()
+        val next = cur.copy(hintSquare = from, hintsUsed = cur.hintsUsed + 1)
+        ui.value = next
+        prefs.incPuzzleHint()
+        return from
+    }
+
+    /** Описание текущего шага решения для подсказки (фигура и клетка). */
+    fun hintPieceName(): String? {
+        val cur = ui.value
+        val sq = cur.hintSquare ?: return null
+        val piece = ChessUtil.pieceAt(cur.fen, sq) ?: return null
+        val color = if (piece.isUpperCase()) "белая" else "чёрная"
+        val name = when (piece.uppercaseChar()) {
+            'K' -> "король"
+            'Q' -> "ферзь"
+            'R' -> "ладья"
+            'B' -> "слон"
+            'N' -> "конь"
+            else -> "пешка"
+        }
+        return "$color $name с клетки ${sq.uppercase()}"
     }
 
     fun tryMove(uci: String) {
@@ -96,23 +146,26 @@ class PuzzleController(
                 lastMove = uci,
                 status = "wrong",
                 tries = cur.tries + 1,
+                hintSquare = null,
             )
             ui.value = failed
             prefs.incPuzzleFailed()
+            prefs.recordPuzzleResult(p.id, false, p.themes.firstOrNull())
             plugins.dispatch("puzzle.failed", snapshot(failed) + mapOf("played" to uci))
             return
         }
         val nextFen = ChessUtil.applyMove(cur.fen, uci) ?: return
         var idx = cur.solutionIndex + 1
         if (idx >= p.solution.size) {
-            val solved = cur.copy(fen = nextFen, lastMove = uci, solutionIndex = idx, status = "solved")
+            val solved = cur.copy(fen = nextFen, lastMove = uci, solutionIndex = idx, status = "solved", hintSquare = null)
             ui.value = solved
             prefs.incPuzzleSolved()
+            prefs.recordPuzzleResult(p.id, true, p.themes.firstOrNull())
             plugins.dispatch("puzzle.solved", snapshot(solved))
             return
         }
         val myGen = gen
-        ui.value = cur.copy(fen = nextFen, lastMove = uci, solutionIndex = idx, status = "opponent")
+        ui.value = cur.copy(fen = nextFen, lastMove = uci, solutionIndex = idx, status = "opponent", hintSquare = null)
         val reply = p.solution[idx]
         scope.launch {
             delay(350)
@@ -130,6 +183,7 @@ class PuzzleController(
             ui.value = next
             if (solved) {
                 prefs.incPuzzleSolved()
+                prefs.recordPuzzleResult(p.id, true, p.themes.firstOrNull())
                 plugins.dispatch("puzzle.solved", snapshot(next))
             }
         }
@@ -150,8 +204,13 @@ class PuzzleController(
             "themes" to (p?.themes ?: emptyList<String>()),
             "daily" to s.daily,
             "oriented" to s.oriented,
+            "difficulty" to s.difficulty,
+            "theme" to s.theme,
+            "hintsUsed" to s.hintsUsed,
         )
     }
+
+    fun statusTextForSolve(): String = "Решено"
 
     fun currentSnapshot(): Map<String, Any?>? {
         val s = ui.value
