@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.zetro.highchess.core.AppInfo
 import com.zetro.highchess.core.Prefs
 import com.zetro.highchess.net.LichessApi
 import kotlinx.coroutines.CoroutineScope
@@ -397,39 +398,52 @@ class PluginManager(
             publishLocked()
         }
         executor.execute {
-            synchronized(this) {
-                if (!rt.meta.enabled || !prefs.pluginMaster.value) return@execute
-                if (rt.globals != null) return@execute
-                if (rt.meta.minApi > API_VERSION) {
-                    rt.error = "Требуется API v${rt.meta.minApi}, доступна v$API_VERSION"
-                    publishLocked()
-                    return@execute
-                }
-                val missing = rt.meta.dependencies.filter { dep -> dep != rt.meta.id && runtimes[dep]?.meta?.enabled != true }
-                if (missing.isNotEmpty()) {
-                    rt.error = "Требуются плагины: ${missing.joinToString(", ")}"
-                    publishLocked()
-                    return@execute
-                }
-                val globals = LuaEngine.create(this, rt)
-                rt.globals = globals
-                try {
-                    val script = rt.file.readText()
-                    val chunk = globals.load(script, rt.meta.id)
-                    val completed = guarded(rt, LOAD_TIMEOUT_MS) { chunk.call() }
-                    if (completed) {
-                        rt.error = null
-                    } else if (rt.error == null) {
-                        failLoad(rt, "Ошибка загрузки плагина")
+            try {
+                var loaded = false
+                synchronized(this) {
+                    if (!rt.meta.enabled || !prefs.pluginMaster.value) return@execute
+                    if (rt.globals != null) return@execute
+                    if (rt.meta.minApi > API_VERSION) {
+                        rt.error = "Требуется API v${rt.meta.minApi}, доступна v$API_VERSION"
+                        publishLocked()
+                        return@execute
                     }
-                } catch (t: Throwable) {
-                    failLoad(rt, t.message ?: t.toString())
+                    val missing = rt.meta.dependencies.filter { dep -> dep != rt.meta.id && runtimes[dep]?.meta?.enabled != true }
+                    if (missing.isNotEmpty()) {
+                        rt.error = "Требуются плагины: ${missing.joinToString(", ")}"
+                        publishLocked()
+                        return@execute
+                    }
+                    try {
+                        val globals = LuaEngine.create(this, rt)
+                        rt.globals = globals
+                        val script = rt.file.readText()
+                        val chunk = globals.load(script, rt.meta.id)
+                        val completed = guarded(rt, LOAD_TIMEOUT_MS) { chunk.call() }
+                        if (completed) {
+                            rt.error = null
+                            loaded = true
+                        } else if (rt.error == null) {
+                            failLoad(rt, "Ошибка загрузки плагина")
+                        }
+                    } catch (t: Throwable) {
+                        failLoad(rt, t.message ?: t.toString())
+                    }
+                    publishLocked()
                 }
-                publishLocked()
-            }
-            if (rt.error == null && rt.globals != null) {
-                guarded(rt, CALL_TIMEOUT_MS) { dispatchTo(rt, "plugin.enabled", emptyMap<String, Any?>()) }
-                guarded(rt, CALL_TIMEOUT_MS) { dispatchTo(rt, "app.start", appInfoMap()) }
+                if (loaded && rt.error == null && rt.globals != null) {
+                    guarded(rt, CALL_TIMEOUT_MS) { dispatchTo(rt, "plugin.enabled", emptyMap<String, Any?>()) }
+                    guarded(rt, CALL_TIMEOUT_MS) { dispatchTo(rt, "app.start", appInfoMap()) }
+                }
+            } catch (t: Throwable) {
+                // Никакая ошибка плагина не должна убивать фоновый поток и процесс приложения.
+                try {
+                    synchronized(this) {
+                        failLoad(rt, t.message ?: t.toString())
+                        publishLocked()
+                    }
+                } catch (_: Throwable) {
+                }
             }
         }
     }
@@ -441,6 +455,10 @@ class PluginManager(
         rt.actions.clear()
         rt.menuItems.clear()
         rt.theme.clear()
+        rt.widgets.clear()
+        rt.tabs.clear()
+        rt.notationFn = null
+        removeRulesLocked(rt)
         if (rt.logs.size >= 300) rt.logs.removeFirst()
         rt.logs.addLast("Ошибка загрузки: $message")
     }
@@ -497,7 +515,7 @@ class PluginManager(
         return true
     }
 
-    private fun appInfoMap(): Map<String, Any?> = mapOf("name" to "HighChess", "version" to "1.0.0")
+    private fun appInfoMap(): Map<String, Any?> = mapOf("name" to AppInfo.NAME, "version" to AppInfo.VERSION)
 
     fun setEnabled(id: String, enabled: Boolean) {
         val rt: PluginRuntime
@@ -711,8 +729,15 @@ class PluginManager(
         if (targets.isEmpty()) return
         executor.execute {
             for (rt in targets) {
-                if (prefs.pluginMaster.value && rt.meta.enabled && rt.globals != null) {
-                    dispatchTo(rt, event, data)
+                try {
+                    if (prefs.pluginMaster.value && rt.meta.enabled && rt.globals != null) {
+                        dispatchTo(rt, event, data)
+                    }
+                } catch (t: Throwable) {
+                    synchronized(this) {
+                        if (rt.logs.size >= 300) rt.logs.removeFirst()
+                        rt.logs.addLast("Ошибка события [$event]: ${t.message ?: t}")
+                    }
                 }
             }
         }
@@ -739,11 +764,18 @@ class PluginManager(
             fn = (if (menu) rt.menuItems[label] else rt.actions[label]) ?: return
         }
         executor.execute {
-            val ok = guarded(rt, CALL_TIMEOUT_MS) { fn.call() }
-            if (!ok) {
+            try {
+                val ok = guarded(rt, CALL_TIMEOUT_MS) { fn.call() }
+                if (!ok) {
+                    synchronized(this) {
+                        if (rt.logs.size >= 300) rt.logs.removeFirst()
+                        rt.logs.addLast("Ошибка действия [$label]")
+                    }
+                }
+            } catch (t: Throwable) {
                 synchronized(this) {
                     if (rt.logs.size >= 300) rt.logs.removeFirst()
-                    rt.logs.addLast("Ошибка действия [$label]")
+                    rt.logs.addLast("Ошибка действия [$label]: ${t.message ?: t}")
                 }
             }
         }

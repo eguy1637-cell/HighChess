@@ -1,6 +1,7 @@
 package com.zetro.highchess.plugins
 
 import android.os.SystemClock
+import com.zetro.highchess.core.AppInfo
 import com.zetro.highchess.core.ChessUtil
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,6 +17,7 @@ import org.luaj.vm2.compiler.LuaC
 import org.luaj.vm2.lib.BaseLib
 import org.luaj.vm2.lib.CoroutineLib
 import org.luaj.vm2.lib.DebugLib
+import org.luaj.vm2.lib.PackageLib
 import org.luaj.vm2.lib.StringLib
 import org.luaj.vm2.lib.TableLib
 import org.luaj.vm2.lib.VarArgFunction
@@ -138,17 +140,21 @@ object LuaEngine {
         return parts.joinToString("&")
     }
 
-    fun create(manager: PluginManager, rt: PluginRuntime): Globals {
-        val g = Globals()
+    /**
+     * Загружает стандартные библиотеки LuaJ в правильном порядке и закрывает служебные модули.
+     * PackageLib обязателен: TableLib, StringLib, CoroutineLib, JseMathLib и DebugLib при загрузке
+     * пишут себя в package.loaded, и без него g.load(...) падает с LuaError.
+     */
+    internal fun installSandboxLibraries(g: Globals) {
         g.load(BaseLib())
+        g.load(PackageLib())
         g.load(TableLib())
         g.load(StringLib())
         g.load(CoroutineLib())
         g.load(JseMathLib())
         // DebugLib нужен только для внутреннего счётчика инструкций (защита от бесконечных циклов).
-        // Сам модуль debug и require скрыты от кода плагинов.
+        // Сам модуль debug, package и файловые загрузчики скрыты от кода плагинов.
         g.load(DebugLib())
-        g.set("debug", LuaValue.NIL)
         runCatching {
             val loaded = g.get("package").get("loaded")
             if (loaded.istable()) {
@@ -156,7 +162,16 @@ object LuaEngine {
                 loaded.set("luajava", LuaValue.NIL)
             }
         }
+        g.set("debug", LuaValue.NIL)
+        g.set("package", LuaValue.NIL)
         g.set("require", fn { throw LuaError("require() отключён в песочнице плагинов") })
+        g.set("dofile", fn { throw LuaError("dofile() отключён в песочнице плагинов") })
+        g.set("loadfile", fn { throw LuaError("loadfile() отключён в песочнице плагинов") })
+    }
+
+    fun create(manager: PluginManager, rt: PluginRuntime): Globals {
+        val g = Globals()
+        installSandboxLibraries(g)
         installGuard(rt, g)
         LoadState.install(g)
         LuaC.install(g)
@@ -216,8 +231,8 @@ object LuaEngine {
 
         // app
         g.set("app", lua(
-            "name" to "HighChess",
-            "version" to "1.0.0",
+            "name" to AppInfo.NAME,
+            "version" to AppInfo.VERSION,
             "toast" to fn { args -> manager.toast(args.optjstring(1, "")); LuaValue.NIL },
             "openUrl" to fn { args ->
                 val url = args.optjstring(1, "")
