@@ -243,7 +243,6 @@ class CoreLogicTest {
             ply = 1, uci = "e2e4", san = "e4", fenBefore = start,
             fenAfter = ChessUtil.applyMove(start, "e2e4")!!,
             linesBefore = listOf(line(cp = 0)),
-            linesAfter = listOf(line(cp = -400)),
             whiteBefore = 0, whiteAfter = -400,
             customRules = listOf(rule),
             onRuleMatch = { matched = it },
@@ -262,7 +261,6 @@ class CoreLogicTest {
             ply = 1, uci = "e2e4", san = "e4", fenBefore = start,
             fenAfter = ChessUtil.applyMove(start, "e2e4")!!,
             linesBefore = listOf(line(cp = 0, pv = listOf("e2e4"))),
-            linesAfter = listOf(line(cp = 0, pv = listOf("e2e4"))),
             whiteBefore = 0, whiteAfter = 0,
             customRules = listOf(bad),
         )
