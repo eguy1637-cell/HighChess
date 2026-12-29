@@ -249,6 +249,7 @@ fun SettingsScreen(
     val analysisMistake by app.prefs.analysisMistake.collectAsState()
     val analysisBlunder by app.prefs.analysisBlunder.collectAsState()
     val analysisStyle by app.prefs.analysisStyle.collectAsState()
+    val customTheme by app.prefs.customTheme.collectAsState()
 
     var token by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
@@ -258,6 +259,7 @@ fun SettingsScreen(
     var importText by remember { mutableStateOf("") }
     var importError by remember { mutableStateOf<String?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
+    var showThemeEditor by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
     fun matches(vararg keys: String): Boolean {
@@ -410,6 +412,37 @@ fun SettingsScreen(
                 Text("Шрифт интерфейса", color = HighChessColors.Text, fontSize = 15.sp)
                 Spacer(Modifier.height(6.dp))
                 ChoiceChips(FONT_KEYS, fontKey) { app.prefs.setFontKey(it) }
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Своя тема", color = HighChessColors.Text, fontSize = 15.sp)
+                        Text(
+                            if (customTheme.isEmpty()) "Собственные цвета интерфейса и доски"
+                            else "Активна: задано цветов — ${customTheme.size}",
+                            color = HighChessColors.Muted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    if (customTheme.isNotEmpty()) {
+                        Text(
+                            "Сбросить",
+                            color = HighChessColors.Error,
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .clickable { app.prefs.clearCustomTheme() }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                        )
+                    }
+                    Text(
+                        "Изменить",
+                        color = HighChessColors.Primary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clickable { showThemeEditor = true }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                }
             }
             }
 
@@ -618,6 +651,71 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showThemeEditor) {
+        val fields = listOf(
+            "background" to "Фон",
+            "surface" to "Поверхности",
+            "primary" to "Акцент",
+            "text" to "Текст",
+            "boardLight" to "Светлые клетки",
+            "boardDark" to "Тёмные клетки",
+        )
+        var vals by remember(customTheme) { mutableStateOf(fields.associate { it.first to (customTheme[it.first] ?: "") }) }
+        var err by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showThemeEditor = false },
+            containerColor = HighChessColors.Surface,
+            titleContentColor = HighChessColors.Text,
+            textContentColor = HighChessColors.Muted,
+            title = { Text("Своя тема") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Укажите цвета в формате #RRGGBB или #AARRGGBB. Пустое поле — цвет по умолчанию.", fontSize = 12.sp)
+                    Spacer(Modifier.height(8.dp))
+                    for ((key, label) in fields) {
+                        OutlinedTextField(
+                            value = vals[key] ?: "",
+                            onValueChange = { vals = vals + (key to it); err = null },
+                            label = { Text(label) },
+                            placeholder = { Text("#RRGGBB") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                        )
+                    }
+                    if (err != null) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(err ?: "", color = HighChessColors.Error, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val regex = Regex("^#?[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
+                    val clean = linkedMapOf<String, String>()
+                    for ((k, v) in vals) {
+                        val t = v.trim()
+                        if (t.isEmpty()) continue
+                        if (!regex.matches(t)) {
+                            err = "Некорректный цвет: $t (нужно #RRGGBB)"
+                            return@TextButton
+                        }
+                        clean[k] = if (t.startsWith("#")) t else "#$t"
+                    }
+                    app.prefs.setCustomTheme(clean)
+                    showThemeEditor = false
+                    Toast.makeText(context, "Тема применена", Toast.LENGTH_SHORT).show()
+                }) {
+                    Text("Применить", color = HighChessColors.Primary, fontWeight = FontWeight.Medium)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showThemeEditor = false }) {
+                    Text("Отмена", color = HighChessColors.Muted)
+                }
+            },
+        )
     }
 
     if (showImport) {

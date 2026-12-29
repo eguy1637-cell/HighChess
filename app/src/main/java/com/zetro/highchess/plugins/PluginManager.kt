@@ -77,6 +77,7 @@ class PluginRuntime(val meta: PluginMeta, val file: File) {
     val ruleIds = mutableSetOf<String>()
     val widgets = linkedMapOf<String, LuaValue>()
     val tabs = linkedMapOf<String, Pair<String, LuaValue>>()
+    var notationFn: LuaValue? = null
 
     // Лимиты выполнения: выставляются на время вызова кода плагина.
     @Volatile var guardStart: Long = 0L
@@ -93,6 +94,7 @@ class PluginRuntime(val meta: PluginMeta, val file: File) {
         ruleIds.clear()
         widgets.clear()
         tabs.clear()
+        notationFn = null
     }
 }
 
@@ -132,9 +134,10 @@ class PluginManager(
     var currentTabProvider: () -> String = { "home" }
 
     private val allowedThemeKeys = setOf(
-        "background", "surface", "primary", "text",
-        "boardLight", "boardDark", "highlight",
+        "background", "surface", "surfaceHigh", "primary", "onPrimary", "text", "muted", "error", "success", "brown", "brownDark",
+        "boardLight", "boardDark", "highlight", "selected", "legalDot", "check", "lightPiece", "darkPiece",
     )
+    private val hexColorRegex = Regex("^#?[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
 
     companion object {
         const val API_VERSION = 1
@@ -593,6 +596,49 @@ class PluginManager(
         }
     }
 
+    /** Регистрирует пользовательскую нотацию ходов (плагин форматирует SAN/UCI в свою строку). */
+    fun registerNotation(rt: PluginRuntime, fn: LuaValue) {
+        synchronized(this) {
+            rt.notationFn = fn
+        }
+    }
+
+    fun clearNotation(rt: PluginRuntime) {
+        synchronized(this) { rt.notationFn = null }
+    }
+
+    fun hasNotation(): Boolean = synchronized(this) {
+        prefs.pluginMaster.value && sortedRuntimes().any { it.meta.enabled && it.globals != null && it.notationFn != null }
+    }
+
+    /** Форматирует ход через плагин кастомной нотации; при отсутствии/ошибке возвращает SAN. */
+    fun formatNotation(san: String, uci: String, mover: String): String {
+        if (!prefs.pluginMaster.value) return san
+        val rt = synchronized(this) {
+            sortedRuntimes().firstOrNull { it.meta.enabled && it.globals != null && it.notationFn != null }
+        } ?: return san
+        val fn = rt.notationFn ?: return san
+        return try {
+            val fut = executor.submit<String> {
+                if (!rt.meta.enabled || rt.notationFn == null) return@submit san
+                var res: LuaValue = LuaValue.NIL
+                guarded(rt, 300L) {
+                    res = fn.call(LuaEngine.toLua(mapOf(
+                        "san" to san, "uci" to uci, "mover" to mover,
+                        "from" to uci.take(2), "to" to uci.drop(2).take(2),
+                        "promotion" to if (uci.length > 4) uci.last().toString() else "",
+                        "piece" to san.take(1),
+                    )))
+                }
+                val str = res.optjstring("")
+                if (str.isNotBlank()) str.take(24) else san
+            }
+            fut.get(500, TimeUnit.MILLISECONDS)
+        } catch (t: Throwable) {
+            san
+        }
+    }
+
     /** Вычисляет текстовое содержимое виджета или вкладки плагина (блокирующе, вызывать вне UI-потока). */
     fun evalText(pluginId: String, kind: String, key: String, timeoutMs: Long = 1200L): String {
         val rt: PluginRuntime
@@ -696,8 +742,13 @@ class PluginManager(
             log(rt, "Неизвестный ключ темы: $key")
             return
         }
+        val clean = value.trim()
+        if (!hexColorRegex.matches(clean)) {
+            log(rt, "Некорректный цвет для ключа темы $key: $value (ожидается #RRGGBB или #AARRGGBB)")
+            return
+        }
         synchronized(this) {
-            rt.theme[key] = value
+            rt.theme[key] = if (clean.startsWith("#")) clean else "#$clean"
             publishLocked()
         }
     }

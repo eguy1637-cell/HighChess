@@ -102,4 +102,10 @@ class App : Application() {
         lobby.onAuthChanged()
         plugins.start()
     }
+
+    override fun onTerminate() {
+        super.onTerminate()
+        runCatching { plugins.dispatch("app.stop", emptyMap<String, Any?>()) }
+        runCatching { sounds.release() }
+    }
 }

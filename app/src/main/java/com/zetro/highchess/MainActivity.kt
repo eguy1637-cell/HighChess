@@ -22,7 +22,9 @@ class MainActivity : ComponentActivity() {
         app = application as App
         handleIntent(intent)
         setContent {
-            val overrides by app.plugins.themeOverrides.collectAsState()
+            val pluginOverrides by app.plugins.themeOverrides.collectAsState()
+            val customTheme by app.prefs.customTheme.collectAsState()
+            val overrides = pluginOverrides + customTheme
             val boardTheme by app.prefs.boardTheme.collectAsState()
             val themeMode by app.prefs.themeMode.collectAsState()
             val fontKey by app.prefs.fontKey.collectAsState()

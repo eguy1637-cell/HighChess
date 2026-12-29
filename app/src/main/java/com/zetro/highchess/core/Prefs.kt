@@ -57,6 +57,41 @@ class Prefs(context: Context) {
     val puzzleSolved = MutableStateFlow(sp.getInt("puzzle_solved", 0))
     val puzzleFailed = MutableStateFlow(sp.getInt("puzzle_failed", 0))
     val themeOverrides = MutableStateFlow<Map<String, String>>(emptyMap())
+    val customTheme = MutableStateFlow(loadCustomTheme())
+
+    private fun loadCustomTheme(): Map<String, String> {
+        val out = linkedMapOf<String, String>()
+        runCatching {
+            val o = JSONObject(sp.getString("custom_theme", "{}") ?: "{}")
+            val keys = o.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = o.optString(k, "")
+                if (v.isNotBlank()) out[k] = v
+            }
+        }
+        return out
+    }
+
+    /** Сохраняет пользовательскую тему (набор цветов); некорректные значения отбрасываются. */
+    fun setCustomTheme(colors: Map<String, String>) {
+        val clean = linkedMapOf<String, String>()
+        for ((k, v) in colors) {
+            val t = v.trim()
+            if (t.isNotEmpty() && Regex("^#?[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$").matches(t)) {
+                clean[k] = if (t.startsWith("#")) t else "#$t"
+            }
+        }
+        customTheme.value = clean
+        val o = JSONObject()
+        for ((k, v) in clean) o.put(k, v)
+        sp.edit().putString("custom_theme", o.toString()).apply()
+    }
+
+    fun clearCustomTheme() {
+        customTheme.value = emptyMap()
+        sp.edit().remove("custom_theme").apply()
+    }
 
     // Движок Stockfish
     val engineSkill = MutableStateFlow(sp.getInt("engine_skill", 5))
@@ -239,6 +274,11 @@ class Prefs(context: Context) {
         o.put("analysis_blunder", analysisBlunder.value)
         o.put("analysis_style", analysisStyle.value)
         o.put("puzzle_difficulty", puzzleDifficulty.value)
+        if (customTheme.value.isNotEmpty()) {
+            val ct = JSONObject()
+            for ((k, v) in customTheme.value) ct.put(k, v)
+            o.put("custom_theme", ct)
+        }
         return o.toString(2)
     }
 
@@ -297,6 +337,18 @@ class Prefs(context: Context) {
                 val v = o.optString("puzzle_difficulty", puzzleDifficulty.value)
                 if (v in setOf("easiest", "easier", "normal", "harder", "hardest")) setPuzzleDifficulty(v)
             }
+            val ct = o.optJSONObject("custom_theme")
+            if (ct != null) {
+                val map = linkedMapOf<String, String>()
+                val keys = ct.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    map[k] = ct.optString(k, "")
+                }
+                setCustomTheme(map)
+            } else if (o.has("custom_theme")) {
+                clearCustomTheme()
+            }
             true
         } catch (e: Exception) {
             false
@@ -325,6 +377,7 @@ class Prefs(context: Context) {
         setAnalysisMultiPv(3)
         setAnalysisStyle("balanced")
         setPuzzleDifficulty("normal")
+        clearCustomTheme()
         sp.edit().remove("analysis_style").apply()
         analysisStyle.value = "balanced"
     }

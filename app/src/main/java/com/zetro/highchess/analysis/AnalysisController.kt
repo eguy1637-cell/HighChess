@@ -253,7 +253,17 @@ class AnalysisController(
                         ),
                     )
                 }
-                ui.update { it.copy(running = false, progress = total + 1, depth = depth) }
+                if (plugins.hasNotation()) {
+                    val withNotation = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        items.mapIndexed { idx, item ->
+                            val mover = ChessUtil.sideToMove(base.moves[idx].fenBefore)
+                            item.copy(san = plugins.formatNotation(item.san, item.uci, mover))
+                        }
+                    }
+                    ui.update { it.copy(items = withNotation, running = false, progress = total + 1, depth = depth) }
+                } else {
+                    ui.update { it.copy(running = false, progress = total + 1, depth = depth) }
+                }
                 plugins.dispatch(
                     "analysis.complete",
                     mapOf(

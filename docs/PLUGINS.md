@@ -73,10 +73,11 @@ plugin.on("game.start", function(data) ... end)
 
 - `plugin` — `id`, `name`, `version`, `author`, `on(event, fn)`, `action(label, fn)`, `menu(label, fn)`, `toast(text)`, `log(...)`.
 - `app` — `name`, `version`, `toast(text)`, `openUrl(url)`, `currentTab()`, `openTab(name)` (`home`, `puzzles`, `learn`, `watch`, `more`), `now()` (миллисекунды).
-- `ui` — `toast`, `addAction(label, fn)`, `addMenuItem(label, fn)`, `addWidget(title, fn)`, `addTab(id, title, fn)`, `sound(name)` (`move`, `capture`, `castle`, `check`, `end`, `promote`; нужно разрешение `sound`), `pieceSet()`, `boardTheme()`.
+- `ui` — `toast`, `addAction(label, fn)`, `addMenuItem(label, fn)`, `addWidget(title, fn)`, `addTab(id, title, fn)`, `notation(fn)`, `sound(name)` (`move`, `capture`, `castle`, `check`, `end`, `promote`; нужно разрешение `sound`), `pieceSet()`, `boardTheme()`.
   - `addWidget(title, fn)` — карточка на главном экране. `fn()` возвращает строку или таблицу строк (каждая с новой строки); вызывается в фоне при открытии экрана и по кнопке «Обновить».
   - `addTab(id, title, fn)` — вкладка в разделе «Ещё → Вкладки плагинов». `fn()` возвращает строку или таблицу строк.
-- `theme` — `set(key, value)` (нужно разрешение `theme`; ключи: `background`, `surface`, `primary`, `text`, `boardLight`, `boardDark`, `highlight`), `reset()`, `get(key)`, `keys()`.
+  - `notation(fn)` — кастомная нотация ходов для списка партии в анализе. `fn(move)` получает `{san, uci, mover, from, to, promotion, piece}` и возвращает строку (до 24 символов). Повторный вызов заменяет форматтер, `ui.notation(nil)` отключает.
+- `theme` — `set(key, value)` (нужно разрешение `theme`; цвета в формате `#RRGGBB` или `#AARRGGBB`, некорректные значения отклоняются), `reset()`, `get(key)`, `keys()`. Ключи: `background`, `surface`, `surfaceHigh`, `primary`, `onPrimary`, `text`, `muted`, `error`, `success`, `brown`, `brownDark`, `boardLight`, `boardDark`, `highlight`, `selected`, `legalDot`, `check`, `lightPiece`, `darkPiece`. Пользовательская тема из настроек применяется поверх темы плагина; при сбое загрузки плагина его цвета автоматически снимаются.
 - `storage` — `get(key, default)`, `set(key, value)`, `remove(key)`, `keys()`, `clear()`. Изолировано для каждого плагина.
 - `http` — `request(method, url, headers?, body?, auth?)`, `get(url, headers?)`, `post(url, body?, contentType?, headers?)`; возвращают `{ ok, status, body }`. Нужно разрешение `network`.
 - `lichess` — `token()`, `api(method, path, body?, contentType?)`, `get(path, headers?)`, `post(path, body?, contentType?)`, `postForm(path, form)`, `account()`, `playMove(gameId, uci)`, `resign(gameId)`, `abort(gameId)`, `offerDraw(gameId)`, `challenge(user, time, inc, rated, color)`, `acceptChallenge(id)`, `declineChallenge(id)`. Нужно разрешение `lichess`.
@@ -109,7 +110,7 @@ analysis.unregisterRule("my_blunder")
 ## Примеры
 
 Готовые примеры лежат в папке `plugins-examples/` рядом с репозиторием:
-`hello-world.lua`, `theme-forest.lua`, `puzzle-streak.lua`, `lichess-profile.lua`, `game-greeting.lua`, `widget-info.lua`, `custom-classification.lua`, `custom-sound.lua`, `plugin-settings.lua`, `tab-and-widget.lua`, а также тестовые `broken-error.lua` и `invalid-meta.lua`.
+`hello-world.lua`, `theme-forest.lua`, `puzzle-streak.lua`, `lichess-profile.lua`, `game-greeting.lua`, `widget-info.lua`, `custom-classification.lua`, `custom-sound.lua`, `plugin-settings.lua`, `tab-and-widget.lua`, `custom-notation.lua`, а также тестовые `broken-error.lua` и `invalid-meta.lua`.
 
 Минимальный плагин:
 

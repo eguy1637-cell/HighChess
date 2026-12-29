@@ -278,6 +278,11 @@ object LuaEngine {
                 LuaValue.TRUE
             },
         )
+        uiTbl.set("notation", fn { args ->
+            val f = args.arg(1)
+            if (f.isnil()) manager.clearNotation(rt) else if (f.isfunction()) manager.registerNotation(rt, f)
+            LuaValue.TRUE
+        })
         g.set("ui", uiTbl)
 
         // theme
