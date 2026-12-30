@@ -52,6 +52,7 @@ private fun StoreModCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
+            val installedVersion = mod.installedVersion
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(mod.name, color = HighChessColors.Text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -62,7 +63,6 @@ private fun StoreModCard(
                         fontSize = 12.sp,
                     )
                 }
-                val installedVersion = mod.installedVersion
                 when {
                     busy -> CircularProgressIndicator(
                         color = HighChessColors.Primary,

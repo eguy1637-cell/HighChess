@@ -90,7 +90,7 @@ object PremovePlanner {
         if (branches.isEmpty()) return null
         val move = opponentMove?.trim()?.lowercase()
         if (move != null) branches[move]?.let { return it }
-        branches.entries.firstOrNull { it.key == ANY_REPLY }?.let { return it }
+        branches.entries.firstOrNull { it.key == ANY_REPLY }?.let { return it.value }
         return null
     }
 
