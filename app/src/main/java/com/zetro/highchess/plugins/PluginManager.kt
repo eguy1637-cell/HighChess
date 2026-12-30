@@ -20,6 +20,7 @@ import org.luaj.vm2.LuaTable
 import org.luaj.vm2.LuaValue
 import com.zetro.highchess.analysis.CustomClassRule
 import com.zetro.highchess.analysis.MoveClass
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -36,6 +37,13 @@ data class PluginMeta(
     var minApi: Int = 1,
     var entry: String = "",
     var dependencies: MutableSet<String> = mutableSetOf(),
+    var type: String = "SCRIPT",
+    var source: String = "legacy",
+    var checksum: String = "",
+    var homepage: String = "",
+    var license: String = "",
+    var minAppVersion: String? = null,
+    var dir: String = "",
 )
 
 data class PluginInfo(
@@ -54,9 +62,16 @@ data class PluginInfo(
     val widgets: List<String> = emptyList(),
     val tabs: List<Pair<String, String>> = emptyList(),
     val dependencies: List<String> = emptyList(),
+    val type: String = "SCRIPT",
+    val source: String = "legacy",
+    val checksum: String = "",
+    val homepage: String = "",
+    val license: String = "",
+    val minAppVersion: String? = null,
+    val hasSettings: Boolean = false,
 )
 
-/** Плагин, прочитанный из файла и ожидающий подтверждения установки. */
+/** Мод, прочитанный из файла/буфера и ожидающий подтверждения установки. */
 data class PendingPlugin(
     val text: String,
     val displayName: String,
@@ -68,9 +83,24 @@ data class PendingPlugin(
     val permissions: List<String>,
     val unknownPermissions: List<String>,
     val dependencies: List<String>,
+    val kind: String = "lua",
+    val packageBytes: ByteArray? = null,
+    val type: String = "SCRIPT",
+    val source: String = "local",
+    val checksum: String = "",
+    val minAppVersion: String? = null,
+    val homepage: String = "",
+    val license: String = "",
+    val settingsCount: Int = 0,
+    val readme: String? = null,
 )
 
-class PluginRuntime(val meta: PluginMeta, val file: File) {
+class PluginRuntime(
+    val meta: PluginMeta,
+    val file: File,
+    val dir: File = file.parentFile ?: file,
+    val packageFiles: List<String> = emptyList(),
+) {
     var globals: Globals? = null
     var error: String? = null
     val hooks = mutableMapOf<String, MutableList<LuaValue>>()
@@ -82,8 +112,9 @@ class PluginRuntime(val meta: PluginMeta, val file: File) {
     val widgets = linkedMapOf<String, LuaValue>()
     val tabs = linkedMapOf<String, Pair<String, LuaValue>>()
     var notationFn: LuaValue? = null
+    var settingsDefaults: Map<String, Any?> = emptyMap()
 
-    // Лимиты выполнения: выставляются на время вызова кода плагина.
+    // Лимиты выполнения: выставляются на время вызова кода мода.
     @Volatile var guardStart: Long = 0L
     @Volatile var guardTimeout: Long = 0L
     @Volatile var guardChecks: Int = 0
@@ -99,16 +130,22 @@ class PluginRuntime(val meta: PluginMeta, val file: File) {
         widgets.clear()
         tabs.clear()
         notationFn = null
+        settingsDefaults = emptyMap()
     }
 }
 
+/**
+ * Mod Manager: хранение, установка и запуск модов (.hcmod и устаревших .lua),
+ * проверка зависимостей и разрешений, хуки событий, темы, виджеты, вкладки и правила анализа.
+ */
 class PluginManager(
     private val context: Context,
     private val prefs: Prefs,
     val api: LichessApi,
     private val scope: CoroutineScope,
 ) {
-    private val dir = File(context.filesDir, "plugins").apply { mkdirs() }
+    private val dir = File(context.filesDir, "mods")
+    private val legacyDir = File(context.filesDir, "plugins")
     private val indexFile = File(dir, "index.json")
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -144,17 +181,33 @@ class PluginManager(
     private val hexColorRegex = Regex("^#?[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
 
     companion object {
-        const val API_VERSION = 1
-        /** Разрешения, которые плагин обязан явно запросить в метаданных. */
+        const val API_VERSION = 2
+        /** Разрешения, которые мод обязан явно запросить. */
         val DANGEROUS_PERMISSIONS = setOf("network", "lichess", "game", "lobby", "theme", "sound")
         const val TIMEOUT_PREFIX = "HIGHCHESS_TIMEOUT:"
         const val LOAD_TIMEOUT_MS = 3000L
         const val CALL_TIMEOUT_MS = 1500L
         const val MAX_HOOK_CHECKS = 30_000
+        private const val MAX_LEGACY_TEXT = 600_000
     }
 
     init {
+        migrateLegacyDir()
+        runCatching { dir.mkdirs() }
         loadIndex()
+    }
+
+    /** Переносит данные старых плагинов из files/plugins в files/mods при первом запуске. */
+    private fun migrateLegacyDir() {
+        try {
+            if (!dir.exists() && legacyDir.exists()) {
+                if (!legacyDir.renameTo(dir)) {
+                    legacyDir.copyRecursively(dir, overwrite = false)
+                    legacyDir.deleteRecursively()
+                }
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     fun start() {
@@ -174,6 +227,9 @@ class PluginManager(
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
                 val id = o.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val entry = o.optString("entry", "")
+                val dirRel = o.optString("dir", "")
+                val isPackage = dirRel.isNotBlank() && entry.isNotBlank()
                 val meta = PluginMeta(
                     id = id,
                     name = o.optString("name", id),
@@ -183,11 +239,22 @@ class PluginManager(
                     enabled = o.optBoolean("enabled", true),
                     order = o.optInt("order", i),
                     permissions = parsePermissions(o),
-                    minApi = o.optInt("minApi", 1),
-                    entry = o.optString("entry", ""),
+                    minApi = o.optInt("minApi", o.optInt("apiVersion", 1)),
+                    entry = entry,
                     dependencies = parseList(o.optString("dependencies", "")).toMutableSet(),
+                    type = o.optString("type", if (isPackage) "UI" else "SCRIPT"),
+                    source = o.optString("source", if (isPackage) "local" else "legacy"),
+                    checksum = o.optString("checksum", ""),
+                    homepage = o.optString("homepage", ""),
+                    license = o.optString("license", ""),
+                    minAppVersion = o.optString("minHighChessVersion", "").takeIf { it.isNotBlank() },
+                    dir = dirRel,
                 )
-                runtimes[id] = PluginRuntime(meta, File(dir, o.optString("file", "$id.lua")))
+                val modDir = if (isPackage) File(dir, dirRel) else dir
+                val script = if (isPackage) File(modDir, entry) else File(dir, o.optString("file", "$id.lua"))
+                val rt = PluginRuntime(meta, script, modDir)
+                if (!script.isFile) rt.error = "Файл мода не найден"
+                runtimes[id] = rt
             }
         } catch (e: Exception) {
             // ignore broken index
@@ -208,11 +275,22 @@ class PluginManager(
                 o.put("description", rt.meta.description)
                 o.put("enabled", rt.meta.enabled)
                 o.put("order", rt.meta.order)
-                o.put("file", rt.file.name)
+                if (rt.meta.dir.isNotBlank() && rt.meta.entry.isNotBlank()) {
+                    o.put("file", rt.meta.entry)
+                    o.put("dir", rt.meta.dir)
+                } else {
+                    o.put("file", rt.file.name)
+                }
                 o.put("permissions", rt.meta.permissions.joinToString(","))
                 o.put("minApi", rt.meta.minApi)
                 o.put("entry", rt.meta.entry)
                 o.put("dependencies", rt.meta.dependencies.joinToString(","))
+                o.put("type", rt.meta.type)
+                o.put("source", rt.meta.source)
+                o.put("checksum", rt.meta.checksum)
+                o.put("homepage", rt.meta.homepage)
+                o.put("license", rt.meta.license)
+                o.put("minHighChessVersion", rt.meta.minAppVersion ?: "")
                 arr.put(o)
             }
             indexFile.writeText(arr.toString())
@@ -238,6 +316,16 @@ class PluginManager(
 
     private fun sortedRuntimes(): List<PluginRuntime> = runtimes.values.sortedBy { it.meta.order }
 
+    private fun hasSettings(rt: PluginRuntime): Boolean {
+        if (rt.settingsDefaults.isNotEmpty()) return true
+        val mf = File(rt.dir, "manifest.json")
+        if (!mf.isFile) return false
+        return runCatching {
+            (JSONObject(mf.readText()).optJSONArray("settings")?.length() ?: 0) > 0 ||
+                File(rt.dir, "config/default.json").isFile
+        }.getOrDefault(false)
+    }
+
     private fun publishLocked() {
         infos.value = sortedRuntimes().map { rt ->
             PluginInfo(
@@ -256,6 +344,13 @@ class PluginManager(
                 widgets = rt.widgets.keys.toList(),
                 tabs = rt.tabs.map { it.key to it.value.first },
                 dependencies = rt.meta.dependencies.toList().sorted(),
+                type = rt.meta.type,
+                source = rt.meta.source,
+                checksum = rt.meta.checksum,
+                homepage = rt.meta.homepage,
+                license = rt.meta.license,
+                minAppVersion = rt.meta.minAppVersion,
+                hasSettings = hasSettings(rt),
             )
         }
         val merged = linkedMapOf<String, String>()
@@ -288,54 +383,124 @@ class PluginManager(
 
     fun importFromUri(uri: Uri) {
         scope.launch(Dispatchers.IO) {
-            val text = try {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            val bytes = try {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > ModFormat.MAX_PACKAGE_BYTES) break
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                }
             } catch (e: Exception) {
                 null
             }
-            if (text.isNullOrBlank()) {
+            if (bytes == null || bytes.isEmpty()) {
                 toast("Не удалось прочитать файл")
                 return@launch
             }
-            if (text.length > 600_000) {
-                toast("Файл плагина слишком большой")
-                return@launch
+            val display = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "mod"
+            val looksZip = bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
+            if (looksZip) {
+                preparePackageImport(bytes, display, "local")
+            } else {
+                val text = bytes.toString(Charsets.UTF_8)
+                if (text.length > MAX_LEGACY_TEXT) {
+                    toast("Файл мода слишком большой")
+                    return@launch
+                }
+                prepareImport(text, display)
             }
-            val display = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "plugin"
-            prepareImport(text, display)
         }
     }
 
-    /** Разбирает метаданные плагина и показывает предпросмотр установки (разрешения, версия API). */
+    /** Разбирает метаданные Lua-скрипта и показывает предпросмотр установки. */
     fun prepareImport(text: String, displayName: String) {
         val requestedPerms = (metaValue(text, "permissions") ?: metaValue(text, "permission") ?: "")
             .split(',', ' ', ';').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
         val unknown = requestedPerms.filter { it !in DANGEROUS_PERMISSIONS }
         val perms = requestedPerms.filter { it in DANGEROUS_PERMISSIONS }.distinct().sorted()
         val minApi = metaValue(text, "minApi")?.let { Regex("\\d+").find(it)?.value?.toIntOrNull() } ?: 1
-        val display = displayName.replace('_', ' ').replace('-', ' ').trim().ifBlank { "plugin" }
+        val display = displayName.replace('_', ' ').replace('-', ' ').trim().ifBlank { "mod" }
         pending.value = PendingPlugin(
             text = text,
             displayName = displayName,
             name = metaValue(text, "name") ?: display,
             version = metaValue(text, "version") ?: "1.0",
             author = metaValue(text, "author") ?: "—",
-            description = metaValue(text, "description") ?: "Lua-плагин",
+            description = metaValue(text, "description") ?: "Lua-мод",
             minApi = minApi,
             permissions = perms,
             unknownPermissions = unknown,
             dependencies = parseList(metaValue(text, "dependencies") ?: metaValue(text, "dependency") ?: ""),
+            kind = "lua",
+            type = "SCRIPT",
+            source = "local",
         )
+    }
+
+    /** Разбирает пакет .hcmod и показывает предпросмотр установки. Возвращает false при ошибке формата. */
+    fun preparePackageImport(bytes: ByteArray, displayName: String = "", source: String = "local"): Boolean {
+        val pkg = try {
+            ModFormat.readPackage(bytes)
+        } catch (e: ModFormatException) {
+            toast("Ошибка пакета: ${e.message}")
+            return false
+        } catch (t: Throwable) {
+            toast("Ошибка пакета: ${t.message ?: "неизвестная ошибка"}")
+            return false
+        }
+        val m = pkg.manifest
+        pending.value = PendingPlugin(
+            text = "",
+            displayName = displayName.ifBlank { m.name },
+            name = m.name,
+            version = m.version,
+            author = m.author.ifBlank { "—" },
+            description = m.description.ifBlank { "Мод HighChess" },
+            minApi = m.apiVersion,
+            permissions = m.permissions.sorted(),
+            unknownPermissions = emptyList(),
+            dependencies = m.dependencies.map { it.id },
+            kind = "hcmod",
+            packageBytes = bytes,
+            type = m.type,
+            source = source,
+            checksum = pkg.sha256,
+            minAppVersion = m.minHighChessVersion,
+            homepage = m.homepage,
+            license = m.license,
+            settingsCount = m.settings.size,
+            readme = pkg.readme,
+        )
+        return true
     }
 
     fun cancelPendingImport() {
         pending.value = null
     }
 
+    /** Подтверждение предпросмотра: файловые операции и запуск выполняются вне UI-потока. */
     fun confirmPendingImport() {
         val p = pending.value ?: return
         pending.value = null
-        importText(p.text, p.displayName)
+        scope.launch(Dispatchers.IO) {
+            val err = if (p.kind == "hcmod" && p.packageBytes != null) {
+                installPackage(p.packageBytes, p.source, p.checksum.takeIf { it.isNotBlank() })
+            } else {
+                installLegacyText(p.text, p.displayName, p.source)
+            }
+            if (err != null) {
+                toast("Не удалось установить мод: $err")
+            } else {
+                toast("Мод установлен: ${p.name}")
+            }
+        }
     }
 
     private fun metaValue(text: String, key: String): String? {
@@ -343,52 +508,169 @@ class PluginManager(
         return regex.find(text)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
     }
 
-    @Synchronized
-    private fun importText(text: String, displayName: String) {
-        val baseId = displayName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "plugin" }
-        var id = baseId
-        var n = 2
-        while (runtimes.containsKey(id) || File(dir, "$id.lua").exists()) {
-            id = "${baseId}_${n++}"
+    private fun installLegacyText(text: String, displayName: String, source: String): String? {
+        if (text.isBlank()) return "пустой файл"
+        if (text.length > MAX_LEGACY_TEXT) return "файл слишком большой"
+        val baseId = displayName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "mod" }
+        synchronized(this) {
+            var id = baseId
+            var n = 2
+            while (runtimes.containsKey(id) || File(dir, "$id.lua").exists() || File(dir, id).exists()) {
+                id = "${baseId}_${n++}"
+            }
+            val display = displayName.replace('_', ' ').replace('-', ' ').trim().ifBlank { id }
+            val requestedPerms = (metaValue(text, "permissions") ?: metaValue(text, "permission") ?: "")
+                .split(',', ' ', ';').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+            val unknownPerms = requestedPerms.filter { it !in DANGEROUS_PERMISSIONS }
+            val perms = requestedPerms.filter { it in DANGEROUS_PERMISSIONS }.toMutableSet()
+            val minApi = metaValue(text, "minApi")?.let { Regex("\\d+").find(it)?.value?.toIntOrNull() } ?: 1
+            val meta = PluginMeta(
+                id = id,
+                name = metaValue(text, "name") ?: display,
+                version = metaValue(text, "version") ?: "1.0",
+                author = metaValue(text, "author") ?: "—",
+                description = metaValue(text, "description") ?: "Lua-мод",
+                enabled = minApi <= API_VERSION,
+                order = (runtimes.values.maxOfOrNull { it.meta.order } ?: -1) + 1,
+                permissions = perms,
+                minApi = minApi,
+                entry = metaValue(text, "entry") ?: "",
+                dependencies = parseList(metaValue(text, "dependencies") ?: metaValue(text, "dependency") ?: "").toMutableSet(),
+                type = "SCRIPT",
+                source = source,
+                dir = "",
+            )
+            val file = File(dir, "$id.lua")
+            try {
+                file.writeText(text)
+            } catch (e: Exception) {
+                return "не удалось сохранить файл"
+            }
+            val rt = PluginRuntime(meta, file, dir)
+            if (minApi > API_VERSION) rt.error = "Требуется API v$minApi, доступна v$API_VERSION"
+            if (unknownPerms.isNotEmpty()) {
+                log(rt, "Неизвестные разрешения проигнорированы: ${unknownPerms.joinToString(", ")}")
+            }
+            runtimes[id] = rt
+            saveIndexLocked()
+            publishLocked()
+            if (prefs.pluginMaster.value && rt.meta.enabled) loadRuntime(rt)
+            return null
         }
-        val display = displayName.replace('_', ' ').replace('-', ' ').trim().ifBlank { id }
-        val requestedPerms = (metaValue(text, "permissions") ?: metaValue(text, "permission") ?: "")
-            .split(',', ' ', ';').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
-        val unknownPerms = requestedPerms.filter { it !in DANGEROUS_PERMISSIONS }
-        val perms = requestedPerms.filter { it in DANGEROUS_PERMISSIONS }.toMutableSet()
-        val minApi = metaValue(text, "minApi")?.let { Regex("\\d+").find(it)?.value?.toIntOrNull() } ?: 1
-        val meta = PluginMeta(
-            id = id,
-            name = metaValue(text, "name") ?: display,
-            version = metaValue(text, "version") ?: "1.0",
-            author = metaValue(text, "author") ?: "—",
-            description = metaValue(text, "description") ?: "Lua-плагин",
-            enabled = minApi <= API_VERSION,
-            order = (runtimes.values.maxOfOrNull { it.meta.order } ?: -1) + 1,
-            permissions = perms,
-            minApi = minApi,
-            entry = metaValue(text, "entry") ?: "",
-            dependencies = parseList(metaValue(text, "dependencies") ?: metaValue(text, "dependency") ?: "").toMutableSet(),
-        )
-        val file = File(dir, "$id.lua")
-        try {
-            file.writeText(text)
-        } catch (e: Exception) {
-            toast("Не удалось сохранить плагин")
-            return
+    }
+
+    /**
+     * Атомарная установка/обновление .hcmod. Возвращает null при успехе или текст ошибки.
+     * Вызывать с фонового потока. При ошибке на любом шаге прежняя версия мода сохраняется.
+     */
+    fun installPackage(bytes: ByteArray, source: String = "local", expectedSha256: String? = null): String? {
+        val pkg = try {
+            ModFormat.readPackage(bytes)
+        } catch (e: ModFormatException) {
+            return e.message ?: "ошибка формата пакета"
+        } catch (t: Throwable) {
+            return "ошибка чтения пакета: ${t.message ?: "неизвестная ошибка"}"
         }
-        val rt = PluginRuntime(meta, file)
-        if (minApi > API_VERSION) {
-            rt.error = "Требуется API v$minApi, доступна v$API_VERSION"
+        if (!expectedSha256.isNullOrBlank() && !expectedSha256.equals(pkg.sha256, ignoreCase = true)) {
+            return "контрольная сумма SHA-256 не совпадает"
         }
-        if (unknownPerms.isNotEmpty()) {
-            log(rt, "Неизвестные разрешения проигнорированы: ${unknownPerms.joinToString(", ")}")
+        val m = pkg.manifest
+        if (!ModFormat.meetsMinVersion(AppInfo.VERSION, m.minHighChessVersion)) {
+            return "требуется HighChess ${m.minHighChessVersion} или новее (установлена ${AppInfo.VERSION})"
         }
-        runtimes[id] = rt
-        saveIndexLocked()
-        publishLocked()
-        toast("Плагин добавлен: ${meta.name}")
-        if (prefs.pluginMaster.value && rt.meta.enabled) loadRuntime(rt)
+        val toLoad: PluginRuntime?
+        synchronized(this) {
+            for (dep in m.dependencies) {
+                val existing = runtimes[dep.id] ?: return "требуется зависимость ${dep.id}"
+                val minVer = dep.minVersion
+                if (minVer != null && ModFormat.compareVersions(existing.meta.version, minVer) < 0) {
+                    return "нужна версия ${dep.id} $minVer или новее"
+                }
+            }
+            val old = runtimes[m.id]
+            val targetDir = File(dir, m.id)
+            val nonce = System.nanoTime()
+            val stagingDir = File(dir, ".staging-${m.id}-$nonce")
+            val backupDir = File(dir, ".backup-${m.id}-$nonce")
+            val legacyFile = File(dir, "${m.id}.lua")
+            val backupLegacy = File(dir, ".backup-${m.id}-$nonce.lua")
+            try {
+                if (!stagingDir.mkdirs()) return "не удалось создать каталог установки"
+                for ((path, data) in pkg.files) {
+                    val out = File(stagingDir, path)
+                    out.parentFile?.mkdirs()
+                    out.writeBytes(data)
+                }
+            } catch (e: Exception) {
+                stagingDir.deleteRecursively()
+                return "не удалось записать файлы мода: ${e.message}"
+            }
+            var movedOld = false
+            var movedLegacy = false
+            try {
+                if (targetDir.exists()) {
+                    if (!targetDir.renameTo(backupDir)) return "не удалось сохранить резервную копию"
+                    movedOld = true
+                }
+                if (legacyFile.exists()) {
+                    if (!legacyFile.renameTo(backupLegacy)) {
+                        if (movedOld) backupDir.renameTo(targetDir)
+                        return "не удалось сохранить резервную копию"
+                    }
+                    movedLegacy = true
+                }
+                if (!stagingDir.renameTo(targetDir)) {
+                    if (movedOld) backupDir.renameTo(targetDir)
+                    if (movedLegacy) backupLegacy.renameTo(legacyFile)
+                    return "не удалось установить мод"
+                }
+            } catch (e: Exception) {
+                stagingDir.deleteRecursively()
+                if (movedOld && !targetDir.exists()) backupDir.renameTo(targetDir)
+                if (movedLegacy && !legacyFile.exists()) backupLegacy.renameTo(legacyFile)
+                return "ошибка установки: ${e.message}"
+            }
+            // Успех: удаляем резервные копии и старые данные прежней версии.
+            backupDir.deleteRecursively()
+            backupLegacy.delete()
+            if (old != null) {
+                removeRulesLocked(old)
+                old.reset()
+                if (old.meta.dir.isNotBlank() && old.meta.dir != m.id) {
+                    File(dir, old.meta.dir).deleteRecursively()
+                }
+                if (old.meta.dir.isBlank() && old.file.name != "${m.id}.lua") {
+                    old.file.delete()
+                }
+            }
+            val meta = PluginMeta(
+                id = m.id,
+                name = m.name,
+                version = m.version,
+                author = m.author.ifBlank { "—" },
+                description = m.description,
+                enabled = old?.meta?.enabled ?: true,
+                order = old?.meta?.order ?: ((runtimes.values.maxOfOrNull { it.meta.order } ?: -1) + 1),
+                permissions = m.permissions.toMutableSet(),
+                minApi = m.apiVersion,
+                entry = m.entry,
+                dependencies = m.dependencies.map { it.id }.toMutableSet(),
+                type = m.type,
+                source = source,
+                checksum = pkg.sha256,
+                homepage = m.homepage,
+                license = m.license,
+                minAppVersion = m.minHighChessVersion,
+                dir = m.id,
+            )
+            val rt = PluginRuntime(meta, File(targetDir, m.entry), targetDir, pkg.files.keys.toList())
+            runtimes[m.id] = rt
+            saveIndexLocked()
+            publishLocked()
+            toLoad = if (rt.meta.enabled && prefs.pluginMaster.value) rt else null
+        }
+        toLoad?.let { loadRuntime(it) }
+        return null
     }
 
     fun loadRuntime(rt: PluginRuntime) {
@@ -408,12 +690,18 @@ class PluginManager(
                         publishLocked()
                         return@execute
                     }
-                    val missing = rt.meta.dependencies.filter { dep -> dep != rt.meta.id && runtimes[dep]?.meta?.enabled != true }
-                    if (missing.isNotEmpty()) {
-                        rt.error = "Требуются плагины: ${missing.joinToString(", ")}"
+                    if (!ModFormat.meetsMinVersion(AppInfo.VERSION, rt.meta.minAppVersion)) {
+                        rt.error = "Требуется HighChess ${rt.meta.minAppVersion} или новее"
                         publishLocked()
                         return@execute
                     }
+                    val missing = rt.meta.dependencies.filter { dep -> dep != rt.meta.id && runtimes[dep]?.meta?.enabled != true }
+                    if (missing.isNotEmpty()) {
+                        rt.error = "Требуются включённые моды: ${missing.joinToString(", ")}"
+                        publishLocked()
+                        return@execute
+                    }
+                    rt.settingsDefaults = readSettingsDefaults(rt)
                     try {
                         val globals = LuaEngine.create(this, rt)
                         rt.globals = globals
@@ -424,7 +712,7 @@ class PluginManager(
                             rt.error = null
                             loaded = true
                         } else if (rt.error == null) {
-                            failLoad(rt, "Ошибка загрузки плагина")
+                            failLoad(rt, "Ошибка загрузки мода")
                         }
                     } catch (t: Throwable) {
                         failLoad(rt, t.message ?: t.toString())
@@ -433,10 +721,11 @@ class PluginManager(
                 }
                 if (loaded && rt.error == null && rt.globals != null) {
                     guarded(rt, CALL_TIMEOUT_MS) { dispatchTo(rt, "plugin.enabled", emptyMap<String, Any?>()) }
+                    guarded(rt, CALL_TIMEOUT_MS) { dispatchTo(rt, "mod.enabled", emptyMap<String, Any?>()) }
                     guarded(rt, CALL_TIMEOUT_MS) { dispatchTo(rt, "app.start", appInfoMap()) }
                 }
             } catch (t: Throwable) {
-                // Никакая ошибка плагина не должна убивать фоновый поток и процесс приложения.
+                // Никакая ошибка мода не должна убивать фоновый поток и процесс приложения.
                 try {
                     synchronized(this) {
                         failLoad(rt, t.message ?: t.toString())
@@ -446,6 +735,43 @@ class PluginManager(
                 }
             }
         }
+    }
+
+    private fun readSettingsDefaults(rt: PluginRuntime): Map<String, Any?> {
+        val out = linkedMapOf<String, Any?>()
+        try {
+            val cfg = File(rt.dir, "config/default.json")
+            if (cfg.isFile && cfg.length() <= ModFormat.MAX_ENTRY_BYTES) {
+                val o = JSONObject(cfg.readText())
+                val keys = o.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    out[k] = normalizeJson(o.opt(k))
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        try {
+            val mf = File(rt.dir, "manifest.json")
+            if (mf.isFile && mf.length() <= ModFormat.MAX_ENTRY_BYTES) {
+                val arr = JSONObject(mf.readText()).optJSONArray("settings")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optJSONObject(i) ?: continue
+                        val key = s.optString("key").trim()
+                        if (key.isNotEmpty() && s.has("default")) out[key] = normalizeJson(s.opt("default"))
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    private fun normalizeJson(v: Any?): Any? = when (v) {
+        null, JSONObject.NULL -> null
+        is JSONObject, is JSONArray -> v
+        else -> v
     }
 
     private fun failLoad(rt: PluginRuntime, message: String) {
@@ -464,8 +790,8 @@ class PluginManager(
     }
 
     /**
-     * Выполняет код плагина с ограничением времени и числа инструкций.
-     * При зависании (бесконечный цикл) плагин безопасно отключается.
+     * Выполняет код мода с ограничением времени и числа инструкций.
+     * При зависании (бесконечный цикл) мод безопасно отключается.
      */
     private inline fun guarded(rt: PluginRuntime, timeoutMs: Long, block: () -> Unit): Boolean {
         rt.guardStart = SystemClock.elapsedRealtime()
@@ -478,7 +804,7 @@ class PluginManager(
             val msg = t.message ?: t.toString()
             if (t is LuaError && msg.contains(TIMEOUT_PREFIX)) {
                 val text = msg.substringAfter(TIMEOUT_PREFIX)
-                log(rt, "Плагин остановлен: $text")
+                log(rt, "Мод остановлен: $text")
                 disableHanging(rt)
             } else {
                 log(rt, "Ошибка выполнения: $msg")
@@ -522,7 +848,9 @@ class PluginManager(
         val disabledFns: List<LuaValue>
         synchronized(this) {
             rt = runtimes[id] ?: return
-            disabledFns = if (!enabled) rt.hooks["plugin.disabled"]?.toList() ?: emptyList() else emptyList()
+            disabledFns = if (!enabled) {
+                (rt.hooks["plugin.disabled"]?.toList() ?: emptyList()) + (rt.hooks["mod.disabled"]?.toList() ?: emptyList())
+            } else emptyList()
             rt.meta.enabled = enabled
             saveIndexLocked()
             if (enabled) {
@@ -576,11 +904,17 @@ class PluginManager(
     }
 
     fun delete(id: String) {
+        val rt: PluginRuntime
         synchronized(this) {
-            val rt = runtimes.remove(id) ?: return
+            rt = runtimes.remove(id) ?: return
             removeRulesLocked(rt)
             rt.reset()
-            runCatching { rt.file.delete() }
+            if (rt.meta.dir.isNotBlank()) {
+                File(dir, rt.meta.dir).deleteRecursively()
+            }
+            if (rt.file.parentFile == dir) runCatching { rt.file.delete() }
+            runCatching { File(dir, "$id.lua").delete() }
+            storageClear(rt)
             sortedRuntimes().forEachIndexed { i, r -> r.meta.order = i }
             saveIndexLocked()
             publishLocked()
@@ -626,7 +960,7 @@ class PluginManager(
         }
     }
 
-    /** Регистрирует пользовательскую нотацию ходов (плагин форматирует SAN/UCI в свою строку). */
+    /** Регистрирует пользовательскую нотацию ходов (мод форматирует SAN/UCI в свою строку). */
     fun registerNotation(rt: PluginRuntime, fn: LuaValue) {
         synchronized(this) {
             rt.notationFn = fn
@@ -641,7 +975,7 @@ class PluginManager(
         prefs.pluginMaster.value && sortedRuntimes().any { it.meta.enabled && it.globals != null && it.notationFn != null }
     }
 
-    /** Форматирует ход через плагин кастомной нотации; при отсутствии/ошибке возвращает SAN. */
+    /** Форматирует ход через мод кастомной нотации; при отсутствии/ошибке возвращает SAN. */
     fun formatNotation(san: String, uci: String, mover: String): String {
         if (!prefs.pluginMaster.value) return san
         val rt = synchronized(this) {
@@ -669,7 +1003,7 @@ class PluginManager(
         }
     }
 
-    /** Вычисляет текстовое содержимое виджета или вкладки плагина (блокирующе, вызывать вне UI-потока). */
+    /** Вычисляет текстовое содержимое виджета или вкладки мода (блокирующе, вызывать вне UI-потока). */
     fun evalText(pluginId: String, kind: String, key: String, timeoutMs: Long = 1200L): String {
         val rt: PluginRuntime
         val fn: LuaValue
@@ -806,9 +1140,7 @@ class PluginManager(
 
     fun activeTheme(key: String): String? = themeOverrides.value[key]
 
-    fun apiToken(): String? = prefs.token
-
-    /** Регистрация пользовательской классификации ходов из Lua-плагина. */
+    /** Регистрация пользовательской классификации ходов из Lua-мода. */
     fun registerClassRule(rt: PluginRuntime, id: String, label: String, baseClass: String, fn: LuaValue) {
         val base = runCatching { MoveClass.valueOf(baseClass.trim().uppercase()) }.getOrDefault(MoveClass.BEST)
         val key = "${rt.meta.id}:$id"
@@ -846,7 +1178,7 @@ class PluginManager(
         }
     }
 
-    // Storage helpers for Lua plugins
+    // Хранилище и настройки модов
     private fun sp(rt: PluginRuntime) = context.getSharedPreferences("plugin_${rt.meta.id}", Context.MODE_PRIVATE)
 
     fun storageGet(rt: PluginRuntime, key: String, default: String?): String? = sp(rt).getString(key, default)
@@ -864,4 +1196,70 @@ class PluginManager(
     fun storageClear(rt: PluginRuntime) {
         sp(rt).edit().clear().apply()
     }
+
+    fun settingGet(rt: PluginRuntime, key: String): Any? {
+        val stored = sp(rt).getString("@setting:$key", null)
+        if (stored != null) {
+            val def = rt.settingsDefaults[key]
+            return when (def) {
+                is Boolean -> stored.toBooleanStrictOrNull() ?: def
+                is Number -> stored.toDoubleOrNull() ?: def
+                else -> stored
+            }
+        }
+        return rt.settingsDefaults[key]
+    }
+
+    fun settingSet(rt: PluginRuntime, key: String, value: Any?) {
+        if (key !in rt.settingsDefaults) {
+            log(rt, "Настройка '$key' не объявлена в manifest.json")
+            return
+        }
+        val text = when (value) {
+            null -> ""
+            is Boolean -> value.toString()
+            is Number -> value.toString()
+            else -> value.toString()
+        }
+        sp(rt).edit().putString("@setting:$key", text).apply()
+    }
+
+    // Ресурсы мода (только каталог assets/ самого мода)
+    private fun assetFile(rt: PluginRuntime, path: String): File? {
+        val clean = path.trim().removePrefix("./").replace('\\', '/')
+        if (clean.isEmpty() || clean.contains("..")) return null
+        val rel = if (clean.startsWith("assets/")) clean else "assets/$clean"
+        return try {
+            val root = File(rt.dir, "assets").canonicalFile
+            val f = File(rt.dir, rel).canonicalFile
+            if (f.path == root.path || f.path.startsWith(root.path + File.separator)) f else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun assetList(rt: PluginRuntime): List<String> {
+        val root = File(rt.dir, "assets")
+        if (!root.isDirectory) return emptyList()
+        return try {
+            root.walkTopDown().filter { it.isFile }.map { "assets/" + it.relativeTo(root).path.replace('\\', '/') }.sorted().toList()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    fun assetText(rt: PluginRuntime, path: String): String? {
+        val f = assetFile(rt, path) ?: return null
+        if (!f.isFile || f.length() > 512 * 1024) return null
+        return try {
+            f.readText()
+        } catch (_: Throwable) {
+            null
+        }
+    }
 }
+
+/** Пользовательское имя менеджера модов (совместимый псевдоним для кода приложения). */
+typealias ModManager = PluginManager
+typealias ModInfo = PluginInfo
+typealias PendingMod = PendingPlugin

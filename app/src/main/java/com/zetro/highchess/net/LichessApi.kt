@@ -222,6 +222,34 @@ class LichessApi(private val prefs: Prefs) {
         }
     }
 
+    /** Скачивает байты по произвольному http(s)-адресу с ограничением размера (для Mod Store). */
+    fun download(url: String, maxBytes: Int = 8 * 1024 * 1024): ByteArray? {
+        if (!url.startsWith("https://") && !url.startsWith("http://")) return null
+        return try {
+            val req = Request.Builder().url(url).header("Accept", "*/*").build()
+            pluginClient.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) return null
+                val body = r.body ?: return null
+                if (body.contentLength() > maxBytes) return null
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                body.byteStream().use { input ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxBytes) return null
+                        out.write(buf, 0, n)
+                    }
+                }
+                out.toByteArray()
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     fun pluginRequest(
         method: String,
         url: String,

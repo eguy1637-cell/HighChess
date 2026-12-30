@@ -1,0 +1,15 @@
+{
+  "id": "org.highchess.mod.russian-notation",
+  "name": "Русская нотация",
+  "version": "1.0.0",
+  "description": "Отображает ходы в разборе партии русскими буквами: Кр, Ф, Л, С, К вместо K, Q, R, B, N.",
+  "author": "Zetro",
+  "type": "UI",
+  "apiVersion": 2,
+  "minHighChessVersion": "2.0.0",
+  "entry": "scripts/main.lua",
+  "permissions": [],
+  "dependencies": [],
+  "license": "AGPL-3.0",
+  "homepage": "https://github.com/eguy1637-cell/HighChess"
+}

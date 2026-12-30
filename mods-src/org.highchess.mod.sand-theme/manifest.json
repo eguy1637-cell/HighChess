@@ -1,0 +1,17 @@
+{
+  "id": "org.highchess.mod.sand-theme",
+  "name": "Песочная тема",
+  "version": "1.0.0",
+  "description": "Тёплая песочная палитра приложения и доски: мягкие коричневые тона, янтарный акцент и светлые клетки.",
+  "author": "Zetro",
+  "type": "VISUAL",
+  "apiVersion": 2,
+  "minHighChessVersion": "2.0.0",
+  "entry": "scripts/main.lua",
+  "permissions": [
+    "theme"
+  ],
+  "dependencies": [],
+  "license": "AGPL-3.0",
+  "homepage": "https://github.com/eguy1637-cell/HighChess"
+}

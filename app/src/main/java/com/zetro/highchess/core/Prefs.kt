@@ -54,6 +54,11 @@ class Prefs(context: Context) {
     val showCoords = MutableStateFlow(sp.getBoolean("coords", true))
     val ratedDefault = MutableStateFlow(sp.getBoolean("rated_default", true))
     val pluginMaster = MutableStateFlow(sp.getBoolean("plugins_master", true))
+    val premoveEnabled = MutableStateFlow(sp.getBoolean("premove_enabled", true))
+
+    var storeUrl: String
+        get() = sp.getString("store_url", null)?.takeIf { it.isNotBlank() } ?: DEFAULT_STORE_URL
+        set(value) = sp.edit().putString("store_url", value.trim()).apply()
     val puzzleSolved = MutableStateFlow(sp.getInt("puzzle_solved", 0))
     val puzzleFailed = MutableStateFlow(sp.getInt("puzzle_failed", 0))
     val themeOverrides = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -184,6 +189,11 @@ class Prefs(context: Context) {
     fun setPluginMaster(v: Boolean) {
         pluginMaster.value = v
         sp.edit().putBoolean("plugins_master", v).apply()
+    }
+
+    fun setPremoveEnabled(v: Boolean) {
+        premoveEnabled.value = v
+        sp.edit().putBoolean("premove_enabled", v).apply()
     }
 
     fun setPuzzleDifficulty(v: String) {
@@ -383,6 +393,7 @@ class Prefs(context: Context) {
     }
 
     companion object {
+        const val DEFAULT_STORE_URL = "https://raw.githubusercontent.com/eguy1637-cell/HighChess/main/store/catalog.json"
         private const val KEY_TOKEN = "lichess_token"
         private const val KEY_VERIFIER = "pkce_verifier"
         private const val KEY_STATE = "oauth_state"

@@ -1,0 +1,23 @@
+{
+  "id": "org.highchess.mod.material-meter",
+  "name": "Материал и дебют",
+  "version": "1.0.0",
+  "description": "Виджет материального баланса и вкладка с подсчётом фигур, оценкой материала и дебютными рекомендациями из встроенной книги.",
+  "author": "Zetro",
+  "type": "ANALYSIS",
+  "apiVersion": 2,
+  "minHighChessVersion": "2.0.0",
+  "entry": "scripts/main.lua",
+  "permissions": [],
+  "dependencies": [],
+  "settings": [
+    {
+      "key": "showOpening",
+      "type": "boolean",
+      "default": true,
+      "label": "Показывать дебютную подсказку"
+    }
+  ],
+  "license": "AGPL-3.0",
+  "homepage": "https://github.com/eguy1637-cell/HighChess"
+}

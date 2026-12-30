@@ -171,12 +171,12 @@ fun MoreScreen(
             MenuRow(Icons.Filled.Settings, "Настройки", "Аккаунт, тема доски, звук, координаты") { onOpen("settings") }
             MenuRow(
                 Icons.Filled.Widgets,
-                "Плагины",
-                if (infos.isEmpty()) "Lua-расширения" else "Установлено: ${infos.size} · включено: ${infos.count { it.enabled }}",
-            ) { onOpen("plugins") }
+                "Моды",
+                if (infos.isEmpty()) "Пакеты .hcmod" else "Установлено: ${infos.size} · включено: ${infos.count { it.enabled }}",
+            ) { onOpen("mods") }
             for (info in infos) {
                 for (label in info.menuItems) {
-                    MenuRow(Icons.Filled.Widgets, label, "Плагин «${info.name}»") {
+                    MenuRow(Icons.Filled.Widgets, label, "Мод «${info.name}»") {
                         app.plugins.invokeAction(info.id, label, menu = true)
                     }
                 }
@@ -185,12 +185,12 @@ fun MoreScreen(
 
         if (infos.any { it.enabled && it.tabs.isNotEmpty() }) {
             Spacer(Modifier.height(18.dp))
-            SectionTitle("Вкладки плагинов")
+            SectionTitle("Вкладки модов")
             Spacer(Modifier.height(8.dp))
             Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                 for (info in infos.filter { it.enabled }) {
                     for ((tabId, tabTitle) in info.tabs) {
-                        MenuRow(Icons.Filled.Widgets, tabTitle, "Вкладка плагина «${info.name}»") { onOpen("plugin_tab:${info.id}:$tabId") }
+                        MenuRow(Icons.Filled.Widgets, tabTitle, "Вкладка мода «${info.name}»") { onOpen("plugin_tab:${info.id}:$tabId") }
                     }
                 }
             }
@@ -212,7 +212,7 @@ fun MoreScreen(
                 Text("Сервер: Lichess API · lichess.org", color = HighChessColors.Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Нативный Android-клиент на Kotlin и Jetpack Compose с поддержкой Lua-плагинов.",
+                    "Нативный Android-клиент на Kotlin и Jetpack Compose с поддержкой модов .hcmod и Lua.",
                     color = HighChessColors.Muted,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,

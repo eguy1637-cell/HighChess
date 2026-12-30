@@ -296,4 +296,24 @@ class CoreLogicTest {
         assertEquals("A", p.whiteName)
         assertEquals("B", p.blackName)
     }
+
+    private fun perft(fen: String, depth: Int): Long {
+        if (depth == 0) return 1L
+        var total = 0L
+        for (uci in ChessUtil.legalMoves(fen)) {
+            val next = ChessUtil.applyMove(fen, uci) ?: continue
+            total += perft(next, depth - 1)
+        }
+        return total
+    }
+
+    @Test
+    fun perftMatchesKnownValues() {
+        assertEquals(20L, perft(start, 1))
+        assertEquals(400L, perft(start, 2))
+        assertEquals(8902L, perft(start, 3))
+        val kiwipete = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"
+        assertEquals(48L, perft(kiwipete, 1))
+        assertEquals(2039L, perft(kiwipete, 2))
+    }
 }

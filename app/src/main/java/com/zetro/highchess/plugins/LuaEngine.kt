@@ -1,6 +1,7 @@
 package com.zetro.highchess.plugins
 
 import android.os.SystemClock
+import com.zetro.highchess.analysis.OpeningBook
 import com.zetro.highchess.core.AppInfo
 import com.zetro.highchess.core.ChessUtil
 import org.json.JSONArray
@@ -22,7 +23,9 @@ import org.luaj.vm2.lib.StringLib
 import org.luaj.vm2.lib.TableLib
 import org.luaj.vm2.lib.VarArgFunction
 import org.luaj.vm2.lib.jse.JseMathLib
+import java.io.File
 import java.net.URLEncoder
+import java.util.Locale
 
 object LuaEngine {
     private fun fn(block: (Varargs) -> Varargs): VarArgFunction = object : VarArgFunction() {
@@ -128,6 +131,20 @@ object LuaEngine {
         return out
     }
 
+    private fun luaToPlain(v: LuaValue): Any? = when {
+        v.isnil() -> null
+        v.isboolean() -> v.toboolean()
+        v.isnumber() -> if (v.isint()) v.toint() else v.todouble()
+        v.isstring() -> v.tojstring()
+        v.istable() -> {
+            val t = v.checktable()
+            val out = linkedMapOf<String, Any?>()
+            for (k in t.keys()) out[k.tojstring()] = luaToPlain(t.get(k))
+            out
+        }
+        else -> null
+    }
+
     private fun formFromLua(v: LuaValue?): String {
         val t = v?.takeIf { it.istable() }?.checktable() ?: return ""
         val parts = mutableListOf<String>()
@@ -164,9 +181,9 @@ object LuaEngine {
         }
         g.set("debug", LuaValue.NIL)
         g.set("package", LuaValue.NIL)
-        g.set("require", fn { throw LuaError("require() отключён в песочнице плагинов") })
-        g.set("dofile", fn { throw LuaError("dofile() отключён в песочнице плагинов") })
-        g.set("loadfile", fn { throw LuaError("loadfile() отключён в песочнице плагинов") })
+        g.set("require", fn { throw LuaError("require() отключён в песочнице модов") })
+        g.set("dofile", fn { throw LuaError("dofile() отключён в песочнице модов") })
+        g.set("loadfile", fn { throw LuaError("loadfile() отключён в песочнице модов") })
         LoadState.install(g)
         LuaC.install(g)
     }
@@ -258,7 +275,7 @@ object LuaEngine {
                 LuaValue.TRUE
             },
             "addMenuItem" to fn { args ->
-                val label = args.optjstring(1, "Плагин")
+                val label = args.optjstring(1, "Мод")
                 val f = args.arg(2)
                 if (f.isfunction()) manager.registerMenuItem(rt, label, f)
                 LuaValue.TRUE
@@ -344,6 +361,9 @@ object LuaEngine {
                 val headers = headersFromLua(args.arg(3))
                 val body = if (args.isnil(4)) null else args.optjstring(4, "")
                 val auth = !args.isnil(5) && args.arg(5).toboolean()
+                if (auth && manager.permissionDenied(rt, "lichess", "http.request(auth)")) {
+                    return@fn lua("ok" to false, "status" to 0, "body" to "", "error" to "permission")
+                }
                 val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value
                 val res = manager.api.pluginRequest(method, url, headers, body, contentType, auth)
                 lua("ok" to res.ok, "status" to res.code, "body" to res.body)
@@ -364,11 +384,8 @@ object LuaEngine {
             },
         ))
 
-        // lichess authenticated API
+        // lichess authenticated API (сам токен в Lua не передаётся)
         g.set("lichess", lua(
-            "token" to fn {
-                if (manager.permissionDenied(rt, "lichess", "lichess.token")) return@fn LuaValue.FALSE
-                LuaValue.valueOf(manager.apiToken() ?: "") },
             "api" to fn { args ->
                 if (manager.permissionDenied(rt, "lichess", "lichess.api")) return@fn LuaValue.FALSE
                 val method = args.optjstring(1, "GET").uppercase()
@@ -465,6 +482,17 @@ object LuaEngine {
             "isCheck" to fn { args -> LuaValue.valueOf(ChessUtil.checkSquare(args.checkjstring(1)) != null) },
             "isCheckmate" to fn { args -> LuaValue.valueOf(ChessUtil.isMated(args.checkjstring(1))) },
             "isStalemate" to fn { args -> LuaValue.valueOf(ChessUtil.isStalemate(args.checkjstring(1))) },
+            "bookMoves" to fn { args ->
+                val initial = args.optjstring(1, ChessUtil.START_FEN)
+                val moves = args.optjstring(2, "").trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                luaList(OpeningBook.movesFor(moves).sorted())
+            },
+            "isBook" to fn { args ->
+                val initial = args.optjstring(1, ChessUtil.START_FEN)
+                val moves = args.optjstring(2, "").trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                val uci = args.optjstring(3, "")
+                LuaValue.valueOf(OpeningBook.isBook(initial, moves, uci))
+            },
         ))
 
         // game state / actions (онлайн-партия или локальная, если онлайн нет)
@@ -531,6 +559,157 @@ object LuaEngine {
                 LuaValue.NIL
             },
         ))
+
+        // ---- HighChess Mod API v2: пространство hc.* ----
+        // Загрузка переводов из localization/<lang>.json с откатом на en.json.
+        fun loadLocale(lang: String): LuaTable? {
+            val safeLang = lang.lowercase().replace(Regex("[^a-z-]"), "")
+            if (safeLang.isEmpty()) return null
+            val f = File(rt.dir, "localization/$safeLang.json")
+            if (!f.isFile || f.length() > 512 * 1024) return null
+            return try {
+                val parsed = jsonToLua(JSONTokener(f.readText()).nextValue())
+                if (parsed.istable()) parsed.checktable() else null
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        val localeLang = Locale.getDefault().language.lowercase().ifBlank { "en" }
+        val enLoc = loadLocale("en")
+        val curLoc = if (localeLang == "en") enLoc else (loadLocale(localeLang) ?: enLoc)
+
+        fun lookupLocale(table: LuaTable?, key: String): String? {
+            if (table == null) return null
+            var cur: LuaValue = table
+            for (part in key.split('.')) {
+                cur = cur.get(part)
+                if (cur.isnil()) return null
+            }
+            return when {
+                cur.isstring() -> cur.tojstring()
+                cur.isnumber() -> cur.tojstring()
+                else -> null
+            }
+        }
+
+        val locTbl = lua(
+            "lang" to localeLang,
+            "t" to fn { args ->
+                val key = args.checkjstring(1)
+                var text = lookupLocale(curLoc, key) ?: lookupLocale(enLoc, key) ?: key
+                val vars = args.arg(2)
+                if (vars.istable()) {
+                    val tbl = vars.checktable()
+                    for (k in tbl.keys()) {
+                        val repl = tbl.get(k).optjstring("")
+                        text = text.replace("{${k.tojstring()}}", repl)
+                    }
+                }
+                LuaValue.valueOf(text)
+            },
+        )
+
+        val assetsTbl = lua(
+            "list" to fn { luaList(manager.assetList(rt)) },
+            "read" to fn { args ->
+                val text = manager.assetText(rt, args.optjstring(1, ""))
+                if (text == null) LuaValue.NIL else LuaValue.valueOf(text)
+            },
+            "exists" to fn { args ->
+                LuaValue.valueOf(manager.assetText(rt, args.optjstring(1, "")) != null)
+            },
+        )
+
+        val settingsTbl = lua(
+            "get" to fn { args ->
+                val key = args.checkjstring(1)
+                val v = manager.settingGet(rt, key)
+                when (v) {
+                    null -> if (!args.isnil(2)) args.arg(2) else LuaValue.NIL
+                    is Boolean -> LuaValue.valueOf(v)
+                    is Number -> LuaValue.valueOf(v.toDouble())
+                    is String -> LuaValue.valueOf(v)
+                    is JSONObject -> jsonToLua(v)
+                    is JSONArray -> jsonToLua(v)
+                    else -> LuaValue.valueOf(v.toString())
+                }
+            },
+            "set" to fn { args ->
+                val key = args.checkjstring(1)
+                val value = luaToPlain(args.arg(2))
+                if (value is Map<*, *>) {
+                    manager.log(rt, "Настройка '$key': допустимы только строки, числа и логические значения")
+                    LuaValue.FALSE
+                } else {
+                    manager.settingSet(rt, key, value)
+                    LuaValue.TRUE
+                }
+            },
+            "all" to fn {
+                val out = LuaTable()
+                for (key in rt.settingsDefaults.keys) {
+                    val v = manager.settingGet(rt, key)
+                    val lv = when (v) {
+                        null -> LuaValue.NIL
+                        is Boolean -> LuaValue.valueOf(v)
+                        is Number -> LuaValue.valueOf(v.toDouble())
+                        is String -> LuaValue.valueOf(v)
+                        is JSONObject -> jsonToLua(v)
+                        is JSONArray -> jsonToLua(v)
+                        else -> LuaValue.valueOf(v.toString())
+                    }
+                    out.set(key, lv)
+                }
+                out
+            },
+        )
+
+        fun eventKey(name: String): String = if (name.contains('.')) name else "mod.$name"
+        val eventsTbl = lua(
+            "on" to fn { args ->
+                val name = eventKey(args.checkjstring(1))
+                val f = args.arg(2)
+                if (f.isfunction()) manager.registerHook(rt, name, f)
+                LuaValue.TRUE
+            },
+            "emit" to fn { args ->
+                val name = args.checkjstring(1).lowercase().replace(Regex("[^a-z0-9_.-]+"), "_").take(48)
+                val data: Any? = if (args.isnil(2)) emptyMap<String, Any?>() else luaToPlain(args.arg(2))
+                manager.dispatch("mod.$name", data)
+                LuaValue.TRUE
+            },
+        )
+
+        val integrationTbl = LuaTable().apply {
+            set("openUrl", g.get("app").get("openUrl"))
+            set("lichess", g.get("lichess"))
+            set("lobby", g.get("lobby"))
+        }
+
+        val hc = LuaTable().apply {
+            set("apiVersion", LuaValue.valueOf(PluginManager.API_VERSION))
+            set("mod", lua(
+                "id" to rt.meta.id,
+                "name" to rt.meta.name,
+                "version" to rt.meta.version,
+                "author" to rt.meta.author,
+                "type" to rt.meta.type,
+            ))
+            set("app", g.get("app"))
+            set("ui", g.get("ui"))
+            set("game", g.get("game"))
+            set("chess", g.get("chess"))
+            set("analysis", g.get("analysis"))
+            set("theme", g.get("theme"))
+            set("assets", assetsTbl)
+            set("storage", g.get("storage"))
+            set("network", g.get("http"))
+            set("integration", integrationTbl)
+            set("events", eventsTbl)
+            set("settings", settingsTbl)
+            set("localization", locTbl)
+        }
+        g.set("hc", hc)
 
         return g
     }

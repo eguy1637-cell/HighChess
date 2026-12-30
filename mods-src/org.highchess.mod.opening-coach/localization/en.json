@@ -1,0 +1,13 @@
+{
+  "widget_title": "Opening Coach",
+  "tab_title": "Openings",
+  "no_game": "No active game — start a game to get opening guidance.",
+  "in_book": "Last move {move} is theory.",
+  "out_book": "Last move {move} is out of book.",
+  "recommended": "Recommended: {moves}",
+  "recommended_long": "Theoretical continuations:",
+  "no_book": "The built-in book has no continuations for this position.",
+  "start_position": "Starting position: pick one of the theoretical first moves.",
+  "tab_heading": "Opening Coach",
+  "fen": "Position (FEN)"
+}

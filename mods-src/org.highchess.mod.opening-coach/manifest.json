@@ -1,0 +1,23 @@
+{
+  "id": "org.highchess.mod.opening-coach",
+  "name": "Дебютный тренер",
+  "version": "1.0.0",
+  "description": "Подсказывает теоретические продолжения для текущей позиции и проверяет, сыгран ли последний ход по книге.",
+  "author": "Zetro",
+  "type": "TRAINING",
+  "apiVersion": 2,
+  "minHighChessVersion": "2.0.0",
+  "entry": "scripts/main.lua",
+  "permissions": [],
+  "dependencies": [],
+  "settings": [
+    {
+      "key": "showMoveNumbers",
+      "type": "boolean",
+      "default": true,
+      "label": "Показывать номера ходов"
+    }
+  ],
+  "license": "AGPL-3.0",
+  "homepage": "https://github.com/eguy1637-cell/HighChess"
+}

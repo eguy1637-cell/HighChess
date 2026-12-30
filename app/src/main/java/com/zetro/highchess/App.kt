@@ -16,6 +16,7 @@ import com.zetro.highchess.game.LocalGameController
 import com.zetro.highchess.history.HistoryStore
 import com.zetro.highchess.net.AuthStore
 import com.zetro.highchess.net.LichessApi
+import com.zetro.highchess.plugins.ModStoreController
 import com.zetro.highchess.plugins.PluginManager
 import com.zetro.highchess.puzzle.PuzzleController
 import com.zetro.highchess.watch.WatchController
@@ -30,6 +31,7 @@ class App : Application() {
     lateinit var api: LichessApi
     lateinit var scope: CoroutineScope
     lateinit var plugins: PluginManager
+    lateinit var store: ModStoreController
     lateinit var auth: AuthStore
     lateinit var game: GameController
     lateinit var lobby: LobbyController
@@ -50,6 +52,7 @@ class App : Application() {
         api = LichessApi(prefs)
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         plugins = PluginManager(this, prefs, api, scope)
+        store = ModStoreController(this, prefs, api, plugins, scope)
         auth = AuthStore(prefs, api, scope, plugins)
         game = GameController(api, auth, prefs, plugins, scope)
         lobby = LobbyController(api, auth, plugins, scope) { id -> game.onServerGameStart(id, true) }

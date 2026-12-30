@@ -1,0 +1,15 @@
+{
+  "id": "org.highchess.mod.sacrifice-detector",
+  "name": "Детектор жертв",
+  "version": "1.0.0",
+  "description": "Помечает тихие жертвы фигур в разборе партии: ход без взятия оставляет фигуру под боем, а движок не считает его потерей.",
+  "author": "Zetro",
+  "type": "ANALYSIS",
+  "apiVersion": 2,
+  "minHighChessVersion": "2.0.0",
+  "entry": "scripts/main.lua",
+  "permissions": [],
+  "dependencies": [],
+  "license": "AGPL-3.0",
+  "homepage": "https://github.com/eguy1637-cell/HighChess"
+}

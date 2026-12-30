@@ -64,7 +64,7 @@ fun PluginWidgetCard(app: App, pluginId: String, pluginName: String, title: Stri
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(title, color = HighChessColors.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Виджет плагина «$pluginName»", color = HighChessColors.Muted, fontSize = 11.sp)
+                    Text("Виджет мода «$pluginName»", color = HighChessColors.Muted, fontSize = 11.sp)
                 }
                 Text(
                     "Обновить",
@@ -83,7 +83,7 @@ fun PluginWidgetCard(app: App, pluginId: String, pluginName: String, title: Stri
                     Spacer(Modifier.width(8.dp))
                     Text("Загрузка…", color = HighChessColors.Muted, fontSize = 13.sp)
                 }
-                error -> Text("Виджет недоступен: плагин выключен или превышен лимит времени.", color = HighChessColors.Error, fontSize = 13.sp)
+                error -> Text("Виджет недоступен: мод выключен или превышен лимит времени.", color = HighChessColors.Error, fontSize = 13.sp)
                 text.isBlank() -> Text("Виджет не вернул данных.", color = HighChessColors.Muted, fontSize = 13.sp)
                 else -> Text(text, color = HighChessColors.Text, fontSize = 14.sp, lineHeight = 20.sp)
             }
@@ -96,7 +96,7 @@ fun PluginWidgetCard(app: App, pluginId: String, pluginName: String, title: Stri
 fun PluginTabScreen(app: App, pluginId: String, tabId: String, onBack: () -> Unit) {
     val infos by app.plugins.infos.collectAsState()
     val info = infos.firstOrNull { it.id == pluginId }
-    val title = info?.tabs?.firstOrNull { it.first == tabId }?.second ?: "Вкладка плагина"
+    val title = info?.tabs?.firstOrNull { it.first == tabId }?.second ?: "Вкладка мода"
     var text by remember(pluginId, tabId) { mutableStateOf("") }
     var loading by remember(pluginId, tabId) { mutableStateOf(true) }
     var tick by remember(pluginId, tabId) { mutableStateOf(0) }
@@ -130,7 +130,7 @@ fun PluginTabScreen(app: App, pluginId: String, tabId: String, onBack: () -> Uni
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Плагин: ${info?.name ?: pluginId}${if (info != null && !info.enabled) " (выключен)" else ""}",
+                    "Мод: ${info?.name ?: pluginId}${if (info != null && !info.enabled) " (выключен)" else ""}",
                     color = HighChessColors.Muted,
                     fontSize = 12.sp,
                     modifier = Modifier.weight(1f),
@@ -158,7 +158,7 @@ fun PluginTabScreen(app: App, pluginId: String, tabId: String, onBack: () -> Uni
                             Spacer(Modifier.width(10.dp))
                             Text("Загрузка…", color = HighChessColors.Muted, fontSize = 14.sp)
                         }
-                        error -> Text("Вкладка недоступна: плагин выключен или превышен лимит времени.", color = HighChessColors.Error, fontSize = 14.sp)
+                        error -> Text("Вкладка недоступна: мод выключен или превышен лимит времени.", color = HighChessColors.Error, fontSize = 14.sp)
                         text.isBlank() -> Text("Вкладка пока ничего не выводит.", color = HighChessColors.Muted, fontSize = 14.sp)
                         else -> Text(text, color = HighChessColors.Text, fontSize = 15.sp, lineHeight = 22.sp)
                     }

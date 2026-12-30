@@ -115,7 +115,8 @@ fun AppRoot(app: App) {
             }
             "play" -> overlay = "play"
             "settings", "login" -> overlay = "settings"
-            "plugins" -> overlay = "plugins"
+            "plugins", "mods" -> overlay = "mods"
+            "store" -> overlay = "store"
             "local", "engine", "history", "analysis" -> overlay = req
             else -> {}
         }
@@ -210,9 +211,14 @@ fun AppRoot(app: App) {
                         onBack = { overlay = null },
                         onLogin = { startOAuth(context, app) },
                     )
-                    "plugins" -> PluginsScreen(
+                    "mods" -> ModsScreen(
                         app = app,
                         onBack = { overlay = null },
+                        onOpenStore = { overlay = "store" },
+                    )
+                    "store" -> ModStoreScreen(
+                        app = app,
+                        onBack = { overlay = "mods" },
                     )
                     "local" -> LocalGameScreen(
                         app = app,

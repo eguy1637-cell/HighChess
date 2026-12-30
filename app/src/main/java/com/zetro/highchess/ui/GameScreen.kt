@@ -133,6 +133,7 @@ fun GameScreen(
     val boardTexture by app.prefs.boardTexture.collectAsState()
     val animations by app.prefs.showAnimations.collectAsState()
     val palette = LocalBoardPalette.current
+    val premoveEnabled by app.prefs.premoveEnabled.collectAsState()
 
     var selected by remember(g.gameId) { mutableStateOf<String?>(null) }
     var legal by remember(g.gameId) { mutableStateOf<Set<String>>(emptySet()) }
@@ -187,15 +188,19 @@ fun GameScreen(
 
     fun playerFor(color: String): PlayerInfo = if (color == "white") g.white else g.black
 
+    val canPremove = premoveEnabled && !g.finished && !g.loading && g.connected && g.myColor != null && !g.myTurn && !g.movePending
+
     fun selectSquare(sq: String) {
         val piece = ChessUtil.pieceAt(g.fen, sq)
         val mine = piece != null && ((myColor == "white") == piece.isUpperCase())
         if (mine) {
             selected = sq
-            legal = ChessUtil.legalMoves(g.fen)
-                .filter { it.startsWith(sq) && it.length >= 4 }
-                .map { it.substring(2, 4) }
-                .toSet()
+            legal = if (g.myTurn) {
+                ChessUtil.legalMoves(g.fen)
+                    .filter { it.startsWith(sq) && it.length >= 4 }
+                    .map { it.substring(2, 4) }
+                    .toSet()
+            } else emptySet()
         } else {
             selected = null
             legal = emptySet()
@@ -203,7 +208,33 @@ fun GameScreen(
     }
 
     fun onSquareTap(sq: String) {
-        if (g.finished || !g.myTurn) return
+        if (g.finished || g.loading || !g.connected || g.movePending) return
+        if (!g.myTurn) {
+            // Пременов: пока ходит соперник, выбираем свою фигуру и клетку назначения.
+            if (!canPremove) return
+            val sel = selected
+            if (sel == null) {
+                selectSquare(sq)
+                return
+            }
+            if (sq == sel) {
+                selected = null
+                return
+            }
+            val piece = ChessUtil.pieceAt(g.fen, sel)
+            val mine = piece != null && ((myColor == "white") == piece.isUpperCase())
+            if (!mine) {
+                selectSquare(sq)
+                return
+            }
+            if (app.game.addPremove(sel + sq)) {
+                selected = null
+                legal = emptySet()
+            } else {
+                selectSquare(sq)
+            }
+            return
+        }
         val sel = selected
         if (sel == null) {
             selectSquare(sq)
@@ -294,17 +325,18 @@ fun GameScreen(
                     modifier = Modifier.fillMaxWidth(),
                     orientation = orientation,
                     lastMove = g.lastMove,
-                    selected = selected,
+                    selected = selected ?: g.premoves.lastOrNull()?.take(2),
                     legalTargets = legal,
                     checkSquare = remember(g.fen) { ChessUtil.checkSquare(g.fen) },
                     showCoords = showCoords,
-                    interactive = !g.finished && g.myTurn && !g.movePending && g.connected,
+                    interactive = !g.finished && !g.loading && !g.movePending && g.connected && (g.myTurn || canPremove),
                     palette = palette,
                     pieceSet = pieceSet,
                     texture = boardTexture,
                     animate = animations,
                     canDrag = { sq ->
-                        if (g.finished || !g.myTurn || g.movePending || !g.connected) false
+                        if (g.finished || g.loading || g.movePending || !g.connected) false
+                        else if (!g.myTurn && !canPremove) false
                         else run {
                             val piece = ChessUtil.pieceAt(g.fen, sq)
                             piece != null && ((myColor == "white") == piece.isUpperCase())
@@ -321,6 +353,51 @@ fun GameScreen(
                     showClock = true,
                     hasClock = hasClock,
                 )
+
+                if (premoveEnabled && (g.premoves.isNotEmpty() || canPremove)) {
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        color = HighChessColors.Surface,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                if (g.premoves.isEmpty()) {
+                                    Text("Пременов нет", color = HighChessColors.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        "Пока ходит соперник, выберите свою фигуру и клетку — ход выполнится автоматически, если останется легальным.",
+                                        color = HighChessColors.Muted,
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                    )
+                                } else {
+                                    Text("Пременов: ${g.premoves.size}", color = HighChessColors.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        g.premoves.joinToString("  ") { it.chunked(2).joinToString("–") },
+                                        color = HighChessColors.Primary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        "Очередь проверяется по новой позиции; невозможный ход отменит оставшиеся премувы.",
+                                        color = HighChessColors.Muted,
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                    )
+                                }
+                            }
+                            if (g.premoves.isNotEmpty()) {
+                                TextButton(onClick = { app.game.clearPremoves() }) {
+                                    Text("Очистить", color = HighChessColors.Primary, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Spacer(Modifier.height(10.dp))
 

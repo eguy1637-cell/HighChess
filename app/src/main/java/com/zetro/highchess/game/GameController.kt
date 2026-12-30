@@ -51,6 +51,8 @@ data class GameUi(
     val reconnecting: Boolean = false,
     val movePending: Boolean = false,
     val isMinimized: Boolean = false,
+    /** Очередь премувов (Multi-Premove): мои ходы, составленные заранее на ход соперника. */
+    val premoves: List<String> = emptyList(),
 ) {
     val finished: Boolean get() = status !in listOf("created", "started")
     val turn: String get() = ChessUtil.sideToMove(fen)
@@ -96,7 +98,7 @@ class GameController(
         streamCall = null
         currentId = id
         prefs.activeGameId = id
-        game.value = GameUi(gameId = id, isMinimized = false)
+        game.value = GameUi(gameId = id, isMinimized = false, premoves = cur?.takeIf { it.gameId == id }?.premoves.orEmpty())
         openStream(id, 0)
     }
 
@@ -255,6 +257,7 @@ class GameController(
             connected = true,
             reconnecting = false,
             movePending = false,
+            premoves = if (status !in listOf("created", "started")) emptyList() else base.premoves,
         )
         game.value = next
         if (moves.size != base.moves.size) {
@@ -302,7 +305,49 @@ class GameController(
         }
         if (!next.finished) {
             plugins.dispatch("game.state", snapshot(next))
+            // Ревалидация премувов: если сейчас мой ход, первый премув либо играется, либо очередь снимается.
+            if (next.myTurn && next.premoves.isNotEmpty()) {
+                tryAutoPremove(next)
+            }
         }
+    }
+
+    /** Выполняет первый премув, если он легален в актуальной позиции; иначе снимает очередь. */
+    private fun tryAutoPremove(g: GameUi) {
+        when (val res = PremovePlanner.resolve(g.fen, g.myColor, g.premoves, g.myTurn)) {
+            is PremoveResolution.Play -> {
+                val cur = game.value ?: return
+                if (cur.gameId != g.gameId || cur.moves.size != g.moves.size || cur.fen != g.fen) return
+                game.value = cur.copy(premoves = res.remaining)
+                plugins.dispatch("game.premove", mapOf("gameId" to g.gameId, "uci" to res.uci, "auto" to true))
+                playUci(res.uci)
+            }
+            is PremoveResolution.Cancelled -> {
+                val cur = game.value ?: return
+                if (cur.gameId != g.gameId || cur.moves.size != g.moves.size) return
+                game.value = cur.copy(premoves = emptyList())
+                notice.value = res.reason
+                plugins.dispatch("game.premove.cancelled", mapOf("gameId" to g.gameId, "reason" to res.reason))
+            }
+            PremoveResolution.Idle -> {}
+        }
+    }
+
+    /** Добавляет премув в очередь (только пока ходит соперник). Возвращает true при успехе. */
+    fun addPremove(uci: String): Boolean {
+        val g = game.value ?: return false
+        if (g.finished || g.loading || !g.connected || g.myTurn) return false
+        if (!prefs.premoveEnabled.value) return false
+        val updated = PremovePlanner.queue(g.fen, g.myColor, g.premoves, uci)
+        if (updated == g.premoves) return false
+        game.value = g.copy(premoves = updated)
+        plugins.dispatch("game.premove", mapOf("gameId" to g.gameId, "uci" to uci, "auto" to false, "queue" to updated))
+        return true
+    }
+
+    /** Снимает все премувы. */
+    fun clearPremoves() {
+        game.update { it?.copy(premoves = emptyList()) }
     }
 
     fun resultForMe(g: GameUi): String {
@@ -378,7 +423,15 @@ class GameController(
                 api.call("POST", "/api/board/game/${g.gameId}/move/$uci")
             }
             if (!res.ok) {
-                game.update { if (it != null && it.gameId == g.gameId) it.copy(movePending = false) else it }
+                game.update {
+                    if (it != null && it.gameId == g.gameId) {
+                        val unchanged = it.moves.size == before
+                        it.copy(
+                            movePending = false,
+                            premoves = if (unchanged) emptyList() else it.premoves,
+                        )
+                    } else it
+                }
                 notice.value = "Не удалось сделать ход: ${res.message}"
             }
         }

@@ -210,7 +210,7 @@ fun HomeScreen(
         } else emptyList()
         if (widgets.isNotEmpty()) {
             Spacer(Modifier.height(20.dp))
-            SectionTitle("Виджеты плагинов")
+            SectionTitle("Виджеты модов")
             Spacer(Modifier.height(8.dp))
             for ((pid, pname, title) in widgets) {
                 PluginWidgetCard(app, pid, pname, title)
@@ -291,11 +291,11 @@ fun HomeScreen(
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             FeatureCard(
-                title = "Плагины",
-                subtitle = "Lua-расширения",
+                title = "Моды",
+                subtitle = "Пакеты .hcmod",
                 icon = Icons.Filled.Widgets,
                 modifier = Modifier.weight(1f),
-                onClick = { onOpen("plugins") },
+                onClick = { onOpen("mods") },
             )
             FeatureCard(
                 title = "Настройки",

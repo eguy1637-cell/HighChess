@@ -251,8 +251,6 @@ fun SettingsScreen(
     val analysisStyle by app.prefs.analysisStyle.collectAsState()
     val customTheme by app.prefs.customTheme.collectAsState()
 
-    var token by remember { mutableStateOf("") }
-    var showToken by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var showImport by remember { mutableStateOf(false) }
@@ -359,39 +357,6 @@ fun SettingsScreen(
                             }
                         } else {
                             PillButton("Войти через Lichess", onClick = onLogin, kind = PillKind.Primary)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            if (showToken) "Скрыть ввод токена" else "Ввести токен вручную",
-                            color = HighChessColors.Primary,
-                            fontSize = 13.sp,
-                            modifier = Modifier
-                                .clickable { showToken = !showToken }
-                                .padding(vertical = 4.dp),
-                        )
-                        if (showToken) {
-                            Spacer(Modifier.height(6.dp))
-                            OutlinedTextField(
-                                value = token,
-                                onValueChange = { token = it },
-                                label = { Text("Персональный токен Lichess") },
-                                singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            PillButton(
-                                "Войти по токену",
-                                onClick = { app.auth.loginWithToken(token) },
-                                kind = PillKind.Brown,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Токен можно получить на lichess.org/account/oauth/token (права: board:play, challenge:read, challenge:write, puzzle:read).",
-                                color = HighChessColors.Muted,
-                                fontSize = 11.sp,
-                            )
                         }
                     }
                     error?.let { err ->
@@ -769,7 +734,7 @@ fun SettingsScreen(
             titleContentColor = HighChessColors.Text,
             textContentColor = HighChessColors.Muted,
             title = { Text("Сбросить настройки?") },
-            text = { Text("Все настройки вернутся к значениям по умолчанию. Аккаунт, партии, плагины и прогресс обучения сохранятся.") },
+            text = { Text("Все настройки вернутся к значениям по умолчанию. Аккаунт, партии, моды и прогресс обучения сохранятся.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmReset = false
