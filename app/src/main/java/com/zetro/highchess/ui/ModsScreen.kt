@@ -65,7 +65,7 @@ apiVersion (2), minHighChessVersion, entry (scripts/main.lua), permissions, depe
 
 API мода — пространство hc.*:
 hc.mod (id, name, version, author, type), hc.apiVersion,
-hc.app (toast, log, openUrl, openTab, currentTab, now),
+hc.app (name, version, toast, openUrl, openTab, currentTab, now),
 hc.ui (toast, addAction, addMenuItem, addWidget, addTab, notation, sound, pieceSet, boardTheme),
 hc.game (current, play, resign, offerDraw, abort, isMyTurn),
 hc.chess (startFen, legalMoves, move, afterMoves, sideToMove, isCheck, isCheckmate, isStalemate, bookMoves, isBook),

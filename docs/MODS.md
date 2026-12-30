@@ -142,7 +142,7 @@ localization/en.json   запасной язык, если языка устро
 ## 7. HighChess Mod Store
 
 - Каталог: `store/catalog.json` (схема `schema: 1`), пакеты — `store/packages/<id>-<version>.hcmod`. Эти же файлы встроены в APK в `assets/store/` как офлайн-копия.
-- Приложение загружает каталог с `Prefs.DEFAULT_STORE_URL` (raw GitHub `store/catalog.json`); при отсутствии сети использует встроенный каталог. Пакет скачивается по `file` относительно URL каталога, проверяется SHA-256 из каталога, затем устанавливается через Mod Manager с предпросмотром.
+- Приложение загружает каталог с `Prefs.DEFAULT_STORE_URL` (raw GitHub `store/catalog.json`); при отсутствии сети использует встроенный каталог. Пакет скачивается по `file` относительно URL каталога, проверяется SHA-256 из каталога, затем устанавливается через Mod Manager (с предварительной установкой зависимостей и проверкой `minHighChessVersion`).
 - Кнопка «Установить/Обновить» в «Магазин модов» предварительно ставит зависимости из каталога (с защитой от циклов).
 - Официальные моды в каталоге: «Материал и дебют» (`org.highchess.mod.material-meter`), «Дебютный тренер» (`org.highchess.mod.opening-coach`), «Русская нотация» (`org.highchess.mod.russian-notation`), «Песочная тема» (`org.highchess.mod.sand-theme`), «Детектор жертв» (`org.highchess.mod.sacrifice-detector`).
 - Исходники официальных модов — `mods-src/<id>/`; сборка пакетов и каталога — `python3 tools/build_mods.py` (пересобирает `app/src/main/assets/store/` и `store/`).
