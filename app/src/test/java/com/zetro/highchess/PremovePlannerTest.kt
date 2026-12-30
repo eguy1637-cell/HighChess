@@ -15,16 +15,17 @@ class PremovePlannerTest {
     private val start = ChessUtil.START_FEN
     // После 1.e4 e5 — ход белых.
     private val afterE4E5 = ChessUtil.applyMoves(start, "e2e4 e7e5")
+    // После 1.e4 — ход чёрных.
+    private val afterE4 = ChessUtil.applyMove(start, "e2e4")!!
 
     @Test
     fun queueValidatesOwnPieceAndDestination() {
         // Ходит белый: после e2e4 ход чёрных.
-        val afterE4 = ChessUtil.applyMove(start, "e2e4")!!
         assertTrue(PremovePlanner.canQueue(afterE4, "white", "g1f3"))
         assertTrue(PremovePlanner.canQueue(afterE4, "white", "f1c4"))
         // Нельзя премувить чужую фигуру, свою клетку, кривой формат.
         assertFalse(PremovePlanner.canQueue(afterE4, "white", "g8f6"))
-        assertFalse(PremovePlanner.canQueue(afterE4, "white", "d2d3"))
+        assertFalse(PremovePlanner.canQueue(afterE4, "white", "d1d2"))
         assertFalse(PremovePlanner.canQueue(afterE4, "white", "e4e5x"))
         assertFalse(PremovePlanner.canQueue(afterE4, "white", "g1g1"))
         assertFalse(PremovePlanner.canQueue(afterE4, null, "g1f3"))
@@ -71,10 +72,8 @@ class PremovePlannerTest {
 
     @Test
     fun resolveCancelsBlockedPremove() {
-        // После 1.e4 d5 2.e5 f5 у белого конь g1 не может пойти на f3? Может.
-        // Возьмём позицию, где поле e2 занято: премув e2e4 невозможен (пешки нет на e2).
-        val fen = "rnbqkbnr/pppp1ppp/8/4p3/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-        val res = PremovePlanner.resolve(fen, "white", listOf("e2e4"), true)
+        // После 1.e4 e5 пешки на e2 уже нет — премув e2e4 невозможен.
+        val res = PremovePlanner.resolve(afterE4E5, "white", listOf("e2e4"), true)
         assertTrue(res is PremoveResolution.Cancelled)
     }
 
