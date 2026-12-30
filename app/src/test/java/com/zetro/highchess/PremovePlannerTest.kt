@@ -119,7 +119,7 @@ class PremovePlannerTest {
         val afterE5 = PremovePlanner.selectBranch(two.branches, "e7e5")!!
         assertEquals("g1f3", afterE5.myMove)
         // Пока ходит соперник (после e2e4), план ещё не применяется.
-        assertEquals(PremoveResolution.Idle, PremovePlanner.resolveNode(ChessUtil.applyMove(start, "e2e4"), "white", afterE5, false))
+        assertEquals(PremoveResolution.Idle, PremovePlanner.resolveNode(ChessUtil.applyMove(start, "e2e4")!!, "white", afterE5, false))
         val play1 = PremovePlanner.resolveNode(afterE4E5, "white", afterE5, true) as PremoveResolution.Play
         assertEquals("g1f3", play1.uci)
         val nextNode = PremovePlanner.selectBranch(play1.conditional, "b8c6")
